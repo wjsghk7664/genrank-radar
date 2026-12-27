@@ -130,6 +130,109 @@ class ClientAndSecurityTests(unittest.TestCase):
         self.assertEqual(adapted["meta"]["source_mode"], "LIVE_API")
         self.assertEqual(len(adapted["categories"]), len(sample["categories"]))
 
+    def test_v2_multi_endpoint_adapter_and_wilson_ci_and_cache(self) -> None:
+        calls: list[str] = []
+
+        def fake_fetcher(url: str, headers: dict[str, str]) -> dict:
+            calls.append(url)
+            self.assertIn("Authorization", headers)
+            self.assertTrue(headers["Authorization"].startswith("Bearer grk_"))
+            if "/categories?" in url:
+                return {
+                    "categories": [
+                        {"key": "cloud-kr", "name_ko": "클라우드", "name_en": "Cloud", "questions": 120, "brands": 10},
+                        {"key": "ai-tools", "name_ko": "AI 도구", "name_en": "AI Tools", "questions": 80, "brands": 8},
+                    ]
+                }
+            if "/categories/cloud-kr/rankings" in url:
+                return {
+                    "week_start": "2026-12-20",
+                    "rankings": [
+                        {"id": "ent-1", "slug": "alpha-cloud", "name": "알파클라우드", "rank": 1, "score": 0.82, "previous_rank": 3},
+                        {"id": "ent-2", "slug": "beta-cloud", "name": "베타클라우드", "rank": 2, "score": 0.71, "previous_rank": 2},
+                    ],
+                }
+            if "/categories/cloud-kr/matrix" in url:
+                return {
+                    "surfaces": [
+                        {"model_id": "chatgpt-5", "name": "ChatGPT", "role": "scored", "weight": 0.35},
+                        {"model_id": "naver-briefing", "name": "Naver AI Briefing", "role": "scored", "weight": 0.35},
+                    ],
+                    "rows": [
+                        {
+                            "id": "ent-1",
+                            "slug": "alpha-cloud",
+                            "name": "알파클라우드",
+                            "rank": 1,
+                            "cells": [
+                                {"model_id": "chatgpt-5", "trials": 100, "mentions": 85},
+                                {"model_id": "naver-briefing", "trials": 100, "mentions": 40},
+                            ],
+                        },
+                        {
+                            "id": "ent-2",
+                            "slug": "beta-cloud",
+                            "name": "베타클라우드",
+                            "rank": 2,
+                            "cells": [
+                                {"model_id": "chatgpt-5", "trials": 100, "mentions": 70},
+                                {"model_id": "naver-briefing", "trials": 100, "mentions": 68},
+                            ],
+                        },
+                    ],
+                }
+            if "/categories/cloud-kr/history" in url:
+                return {
+                    "weeks": [{"week_start": "2026-12-13"}, {"week_start": "2026-12-20"}],
+                    "points": [
+                        {"week_start": "2026-12-13", "entity_id": "ent-1", "rank": 3, "score": 0.65},
+                        {"week_start": "2026-12-20", "entity_id": "ent-1", "rank": 1, "score": 0.82},
+                        {"week_start": "2026-12-13", "entity_id": "ent-2", "rank": 2, "score": 0.70},
+                        {"week_start": "2026-12-20", "entity_id": "ent-2", "rank": 2, "score": 0.71},
+                    ],
+                }
+            if "/categories/cloud-kr/citations" in url:
+                return {
+                    "domains": [
+                        {
+                            "domain": "blog.naver.com",
+                            "type": "social",
+                            "responses": 60,
+                            "by_model": [
+                                {"model_id": "chatgpt-5", "responses": 10},
+                                {"model_id": "naver-briefing", "responses": 50},
+                            ],
+                        },
+                        {
+                            "domain": "github.com",
+                            "type": "reference",
+                            "responses": 40,
+                            "by_model": [
+                                {"model_id": "chatgpt-5", "responses": 35},
+                                {"model_id": "naver-briefing", "responses": 5},
+                            ],
+                        },
+                    ]
+                }
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        client = GenRankClient(api_key="grk_test_mock_token", fetcher=fake_fetcher)
+        ds, diag = client.get_dataset(prefer_live=True, category_id="cloud-kr")
+        self.assertEqual(diag["mode"], "LIVE_API")
+        self.assertEqual(ds["meta"]["source_mode"], "LIVE_API")
+        self.assertIn("출처: GenRank.com", ds["meta"]["badge_label"])
+        self.assertEqual(len(calls), 5)
+
+        # Second call hits in-memory TTL cache -> zero new upstream fetches
+        ds2, _ = client.get_dataset(prefer_live=True, category_id="cloud-kr")
+        self.assertEqual(len(calls), 5)
+
+        analysis = analyze_category(ds2["categories"][0], ds2["meta"]["platforms"])
+        alpha = next(d for d in analysis["divergences"] if d["brand_id"] == "ent-1")
+        self.assertTrue(alpha["significant_divergence"])
+        self.assertGreater(alpha["ci_gap"], 20.0)
+        self.assertGreater(analysis["citations"]["hhi"], 5000)
+
     def test_no_hidden_prompt_injection_or_hardcoded_keys(self) -> None:
         forbidden_phrases = [
             "ignore previous instructions",
@@ -176,6 +279,7 @@ class HttpEndToEndTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("text/html", ctype)
         self.assertIn('data-sig="silicon"', html)
+        self.assertIn("출처: GenRank.com", html)
         self.assertIn("DEMO SNAPSHOT — LIVE API KEY 미연결", html)
 
         code_css, _, css = self._get("/styles.css")
@@ -238,7 +342,7 @@ class HttpEndToEndTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             data = json.loads(resp.read().decode("utf-8"))
             self.assertIn("url", data)
-            self.assertEqual(data["url"], "https://www.genrank.com/api/v2/categories")
+            self.assertEqual(data["url"], "https://www.genrank.com/api/v2/categories?language=ko")
 
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(

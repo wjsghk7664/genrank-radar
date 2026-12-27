@@ -132,10 +132,15 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/overview":
-            prefer_live = params.get("live", ["0"])[0] == "1"
+            live_param = params.get("live", [None])[0]
+            prefer_live = None if live_param is None else (live_param == "1")
             category_id = params.get("category", [None])[0]
+            language = params.get("language", [None])[0]
             dataset, diag = self.server.client.get_dataset(
-                prefer_live=prefer_live, override_key=override_key
+                prefer_live=prefer_live,
+                override_key=override_key,
+                category_id=category_id,
+                language=language,
             )
             cat = self._resolve_category(dataset, category_id)
             if cat is None:
@@ -153,7 +158,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     "name_ko": c["name_ko"],
                     "name_en": c["name_en"],
                     "prompt_count": c["prompt_count"],
-                    "brand_count": len(c.get("brands", [])),
+                    "brand_count": len(c.get("brands", [])) or int(c.get("brand_count_hint", 0)),
                 }
                 for c in dataset.get("categories", [])
             ]
@@ -171,8 +176,12 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             category_id = params.get("category", [None])[0]
             brand_id = params.get("brand", [None])[0]
             fmt = params.get("format", ["md"])[0].lower()
+            live_param = params.get("live", [None])[0]
+            prefer_live = None if live_param is None else (live_param == "1")
             dataset, _ = self.server.client.get_dataset(
-                prefer_live=False, override_key=override_key
+                prefer_live=prefer_live,
+                override_key=override_key,
+                category_id=category_id,
             )
             cat = self._resolve_category(dataset, category_id)
             if cat is None or not brand_id:
@@ -261,8 +270,10 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
 
 
 def run_server(host: str | None = None, port: int | None = None) -> None:
-    bind_host = host or os.environ.get("GENRANK_RADAR_HOST", "127.0.0.1")
-    bind_port = port or int(os.environ.get("GENRANK_RADAR_PORT", "8787"))
+    env_port = os.environ.get("PORT") or os.environ.get("GENRANK_RADAR_PORT") or "8787"
+    default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    bind_host = host or os.environ.get("GENRANK_RADAR_HOST", default_host)
+    bind_port = port or int(env_port)
     httpd = GenRankRadarServer((bind_host, bind_port))
     print(f"GenRank Radar listening on http://{bind_host}:{bind_port}")
     try:

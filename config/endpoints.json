@@ -1,24 +1,33 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "base_url": "https://www.genrank.com/api/v2",
+  "default_language": "ko",
+  "cache_ttl_seconds": 600,
   "auth": {
     "header": "Authorization",
     "prefix": "Bearer ",
-    "alt_header": "X-API-Key",
+    "alt_header": "",
     "env_var": "GENRANK_API_KEY"
   },
-  "timeout_seconds": 12,
+  "timeout_seconds": 15,
   "endpoints": {
-    "health": "/health",
     "categories": "/categories",
-    "rankings": "/rankings",
-    "brand_history": "/brands/{brand_id}/history",
-    "citations": "/categories/{category_id}/citations"
+    "category_detail": "/categories/{key}",
+    "rankings": "/categories/{key}/rankings",
+    "matrix": "/categories/{key}/matrix",
+    "history": "/categories/{key}/history",
+    "citations": "/categories/{key}/citations",
+    "graph": "/categories/{key}/graph",
+    "models": "/models",
+    "sources": "/sources",
+    "methodology": "/methodology"
   },
   "query_params": {
-    "region": "region",
-    "category": "category",
-    "weeks": "weeks"
+    "language": "language",
+    "limit": "limit",
+    "weeks": "weeks",
+    "top": "top",
+    "urls": "urls"
   },
   "field_mapping": {
     "categories_key": "categories",
@@ -28,7 +37,8 @@
     "ci_low_key": "ci_low",
     "ci_high_key": "ci_high",
     "rank_key": "rank",
-    "prev_rank_key": "prev_rank"
+    "prev_rank_key": "previous_rank"
   },
-  "notes": "After registering at https://www.genrank.com/ko-kr/contest (1,000 req/day contest quota), verify the exact /api/v2 route paths and response keys from your logged-in API dashboard and update only this JSON file if any path or field name differs."
+  "attribution": "출처: GenRank.com",
+  "notes": "Aligned 1:1 with official GenRank.com API v2 (/data/api, /api/v2/docs). Calls GET /categories, /categories/{key}/rankings, /categories/{key}/matrix, /categories/{key}/history, and /categories/{key}/citations server-side with Authorization: Bearer <GENRANK_API_KEY>, ETag support, and 600s TTL caching."
 }

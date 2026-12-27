@@ -33,16 +33,16 @@ python server.py
 
 ブラウザで `http://127.0.0.1:8787` を開きます。
 
-### ライブ `GENRANK_API_KEY` の接続方法
+### ライブ `GENRANK_API_KEY` の接続方法（公式 GenRank API v2）
 
-1. `https://www.genrank.com/ko-kr/contest` でコンテスト参加登録を行い、日次クォータを `100` から `1,000 req/day` へ引き上げて API キーを取得します。
+1. `https://www.genrank.com/ko-kr/contest` で参加登録（`30回/分・1,000回/日・10,000回/月`、`2027-01-19` まで）を行い、`https://www.genrank.com/api-key` で `grk_...` キーを発行します。
 2. ソースコードにキーを直書きせず、環境変数から渡します。
    ```powershell
-   $env:GENRANK_API_KEY = "your-live-key"
+   $env:GENRANK_API_KEY = "grk_your_live_key"
    python server.py
    ```
-3. 上部の **API INSPECTOR** から `https://www.genrank.com/api/v2` の疎通確認、レイテンシ、レスポンス JSON キーを即座に検証できます。
-4. ログイン後の公式 `/api/v2` ダッシュボードでパス名やフィールド名が異なる場合は、フロントエンドを書き換えず [`config/endpoints.json`](config/endpoints.json) のみ更新して対応できます。
+3. `GENRANK_API_KEY` が設定されると、バックエンドは公式 GenRank API v2（`GET /categories`・`/categories/{key}/rankings`・`/categories/{key}/matrix` の `mentions`/`trials` からの厳密 Wilson 95% CI・`/categories/{key}/history`・`/categories/{key}/citations`）を `Authorization: Bearer`、`language=ko`、`ETag`（`If-None-Match`）、`600秒` サーバー TTL キャッシュ付きで自動連携し、画面に **`출처: GenRank.com`** を明示します。
+4. クラウドデプロイ用 `Dockerfile`・`render.yaml`（`PORT` 自動バインド＋ `GENRANK_API_KEY` シークレット設定）を同梱し、`14/14` の単体・v2 モック・HTTP E2E テストを通過しています。
 
 > **データ出典の明示**: `GENRANK_API_KEY` 未設定時は、ヘッダー・バナー・出力レポートすべてに **`DEMO SNAPSHOT — LIVE API KEY 미연결`** を明記し、オフラインプレビューデータとライブ API 応答を混同しない設計としています。
 

@@ -33,16 +33,16 @@ python server.py
 
 随后在浏览器中打开 `http://127.0.0.1:8787`。
 
-### 连接实时 `GENRANK_API_KEY`
+### 连接实时 `GENRANK_API_KEY`（官方 GenRank API v2）
 
-1. 在 `https://www.genrank.com/ko-kr/contest` 完成大赛注册，将每日配额从 `100` 提升至 `1,000 req/day` 并获取 API 密钥。
+1. 在 `https://www.genrank.com/ko-kr/contest` 完成注册（`30次/分 · 1,000次/日 · 10,000次/月`，至 `2027-01-19`）并在 `https://www.genrank.com/api-key` 签发 `grk_...` 密钥。
 2. 通过环境变量注入密钥（严禁硬编码到源码中）：
    ```powershell
-   $env:GENRANK_API_KEY = "your-live-key"
+   $env:GENRANK_API_KEY = "grk_your_live_key"
    python server.py
    ```
-3. 点击顶部 **API INSPECTOR** 即可测试 `https://www.genrank.com/api/v2` 实时连通性、延迟及返回字段键名。
-4. 若登录后官方 `/api/v2` 面板中的端点路径或 JSON 字段名存在差异，仅需更新 [`config/endpoints.json`](config/endpoints.json)，无需改动前端代码。
+3. 配置 `GENRANK_API_KEY` 后，后端自动通过 `Authorization: Bearer`、`language=ko`、`ETag`（`If-None-Match`）与 `600秒` 服务端 TTL 缓存对接官方 GenRank API v2（`GET /categories`、`/categories/{key}/rankings`、`/categories/{key}/matrix` 精确 Wilson 95% 置信区间、`/categories/{key}/history` 与 `/categories/{key}/citations`），并在界面标注 **`출처: GenRank.com`**。
+4. 内置 `Dockerfile` 与 `render.yaml`（自动适配 `PORT` 与 `GENRANK_API_KEY` 密钥环境变量），并通过 `14/14` 单元、v2 模拟适配与 HTTP 端到端测试。
 
 > **数据透明声明**：未配置 `GENRANK_API_KEY` 时，顶部栏、横幅与所有导出报告均会明确标注 **`DEMO SNAPSHOT — LIVE API KEY 미연결`**，确保离线预览快照不会被误认为实时 API 输出。
 

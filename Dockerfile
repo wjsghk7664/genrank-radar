@@ -1,0 +1,12 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY . /app
+
+ENV PYTHONUNBUFFERED=1
+ENV GENRANK_RADAR_HOST=0.0.0.0
+ENV PORT=8787
+
+EXPOSE 8787
+
+CMD ["python", "server.py"]

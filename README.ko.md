@@ -33,16 +33,16 @@ python server.py
 
 브라우저에서 `http://127.0.0.1:8787`에 접속합니다.
 
-### 실시간 `GENRANK_API_KEY` 연동 방법
+### 실시간 `GENRANK_API_KEY` 연동 방법 (공식 GenRank API v2)
 
-1. `https://www.genrank.com/ko-kr/contest`에서 공모전 참가 등록 후 일일 호출 한도를 `100` → `1,000 req/day`로 상향하고 API 키를 발급받습니다.
+1. `https://www.genrank.com/ko-kr/contest`에서 참가 등록(`분당 30 / 일 1,000 / 월 10,000건`, `2027-01-19`까지) 후 `https://www.genrank.com/api-key`에서 `grk_...` 키를 발급받습니다.
 2. 소스 코드에 키를 절대 하드코딩하지 말고 환경 변수로 주입합니다:
    ```powershell
-   $env:GENRANK_API_KEY = "발급받은-실제-키"
+   $env:GENRANK_API_KEY = "grk_발급받은_실제_키"
    python server.py
    ```
-3. 상단 **API INSPECTOR** 버튼을 열어 `https://www.genrank.com/api/v2` 실시간 연결 테스트 및 응답 JSON 키 구조를 확인합니다.
-4. 로그인 후 공식 `/api/v2` 대시보드의 경로·필드명이 다를 경우 프론트엔드 수정 없이 [`config/endpoints.json`](config/endpoints.json)만 갱신하면 즉시 호환됩니다.
+3. `GENRANK_API_KEY`가 설정되면 백엔드가 공식 GenRank API v2(`GET /categories`, `/categories/{key}/rankings`, `/categories/{key}/matrix` 기반 `mentions`/`trials` 정확 Wilson 95% CI 산출, `/categories/{key}/history`, `/categories/{key}/citations`)를 `Authorization: Bearer`, `language=ko`, `ETag`(`If-None-Match`) 및 `600초` 서버 TTL 캐시로 자동 연동하고 화면 전역에 **`출처: GenRank.com`** 을 명시합니다.
+4. 클라우드 배포용 `Dockerfile`과 `render.yaml`(`PORT` 자동 바인딩 + `GENRANK_API_KEY` 시크릿 환경 변수)이 포함되어 있으며, `14/14` 단위·모의 v2·HTTP E2E 테스트를 통과합니다.
 
 > **데이터 출처 투명성 안내**: `GENRANK_API_KEY`가 미연결된 상태에서는 상단 바·배너·내보내기 리포트 전체에 **`DEMO SNAPSHOT — LIVE API KEY 미연결`** 배지를 명확히 표기하여 예시 데이터와 실시간 API 응답을 혼동하지 않도록 설계했습니다.
 

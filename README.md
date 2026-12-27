@@ -33,16 +33,16 @@ python server.py
 
 Open `http://127.0.0.1:8787` in your browser.
 
-### Connecting a Live `GENRANK_API_KEY`
+### Connecting a Live `GENRANK_API_KEY` (Official GenRank API v2)
 
-1. Register for the contest at `https://www.genrank.com/ko-kr/contest` to upgrade your quota from `100` to `1,000 req/day`.
+1. Register for the contest at `https://www.genrank.com/ko-kr/contest` (`30 req/min`, `1,000 req/day`, `10,000 req/month` through `2027-01-19`) and issue a `grk_...` key at `https://www.genrank.com/api-key`.
 2. Export your API key via environment variable (never hardcode keys in source files):
    ```powershell
-   $env:GENRANK_API_KEY = "your-live-key"
+   $env:GENRANK_API_KEY = "grk_your_live_key"
    python server.py
    ```
-3. Open **API INSPECTOR** in the top bar to test live `https://www.genrank.com/api/v2` calls and inspect response keys.
-4. If the logged-in GenRank v2 dashboard uses different path names or response keys, update only [`config/endpoints.json`](config/endpoints.json) — no frontend rewrite is required.
+3. When `GENRANK_API_KEY` is set, the backend automatically calls GenRank API v2 (`GET /categories`, `/categories/{key}/rankings`, `/categories/{key}/matrix` for exact Wilson 95% CIs from `mentions`/`trials`, `/categories/{key}/history`, and `/categories/{key}/citations`) with `Authorization: Bearer`, `language=ko`, `ETag` (`If-None-Match`), and a `600s` server-side TTL cache, displaying `출처: GenRank.com` across the UI.
+4. Cloud deployment is pre-packaged via `Dockerfile` and `render.yaml` (`PORT` env binding + `GENRANK_API_KEY` secret env var, verified with `14/14` automated unit, mock-v2, and HTTP E2E tests).
 
 > **Transparency Notice**: When `GENRANK_API_KEY` is not set, GenRank Radar explicitly displays **`DEMO SNAPSHOT — LIVE API KEY 미연결`** across the top bar, provenance banner, and all exported reports so offline preview data is never mistaken for live API output.
 

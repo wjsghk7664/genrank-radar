@@ -31,6 +31,26 @@
     gemini: "var(--plat-gem)",
     naver_ai: "var(--plat-nvr)",
   };
+  const FALLBACK_PALETTE = [
+    "var(--plat-gpt)",
+    "var(--plat-cld)",
+    "var(--plat-gem)",
+    "var(--plat-nvr)",
+    "var(--accent)",
+    "var(--ok)",
+  ];
+  function getPlatColor(pid) {
+    if (!pid) return "var(--ink-1)";
+    const low = String(pid).toLowerCase();
+    if (PLAT_COLORS[low]) return PLAT_COLORS[low];
+    if (low.includes("gpt") || low.includes("openai")) return "var(--plat-gpt)";
+    if (low.includes("claude") || low.includes("anthropic")) return "var(--plat-cld)";
+    if (low.includes("gemini") || low.includes("google")) return "var(--plat-gem)";
+    if (low.includes("naver")) return "var(--plat-nvr)";
+    let hash = 0;
+    for (let i = 0; i < low.length; i++) hash = (hash * 31 + low.charCodeAt(i)) >>> 0;
+    return FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length];
+  }
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -208,11 +228,12 @@
   /* -------------------------------------------------------------------------
      Data Loading (Server Proxy First, Seamless Static Fallback)
      ------------------------------------------------------------------------- */
-  async function loadOverview(categoryId = null, preferLive = false) {
+  async function loadOverview(categoryId = null, preferLive = null) {
     renderOperationalState("LOADING");
     const qs = new URLSearchParams();
     if (categoryId) qs.set("category", categoryId);
-    if (preferLive) qs.set("live", "1");
+    if (preferLive === true) qs.set("live", "1");
+    else if (preferLive === false) qs.set("live", "0");
 
     const headers = {};
     const keyVal = ($("#api-key-input")?.value || "").trim();
@@ -343,7 +364,7 @@
           <button id="btn-fallback-demo" class="tactile-btn" type="button">DEMO SNAPSHOT으로 복구</button>
         </div>
       `;
-      $("#btn-retry-load")?.addEventListener("click", () => loadOverview(state.activeCategoryId, false));
+      $("#btn-retry-load")?.addEventListener("click", () => loadOverview(state.activeCategoryId, null));
       $("#btn-fallback-demo")?.addEventListener("click", () => {
         state.simState = "NORMAL";
         syncSimButtons();
@@ -478,7 +499,7 @@
         const whiskers = d.entries
           .map((e) => {
             const y = cy + (offsets[e.platform_id] || 0);
-            const c = PLAT_COLORS[e.platform_id] || "var(--ink-1)";
+            const c = getPlatColor(e.platform_id);
             return `
               <line x1="${xOf(e.ci_low).toFixed(1)}" y1="${y}" x2="${xOf(e.ci_high).toFixed(1)}" y2="${y}" stroke="${c}" stroke-width="1.6" opacity="0.85" />
               <line x1="${xOf(e.ci_low).toFixed(1)}" y1="${y - 2.5}" x2="${xOf(e.ci_low).toFixed(1)}" y2="${y + 2.5}" stroke="${c}" stroke-width="1.2" />
@@ -692,7 +713,7 @@
         const w = Number(weights[p.id] || 0);
         if (w < 3) return;
         const strokeW = Math.max(1.2, (w / 60) * 10);
-        const col = PLAT_COLORS[p.id] || "var(--ink-3)";
+        const col = getPlatColor(p.id);
         const c1x = leftX + 125;
         const c2x = rightX - 125;
         flows.push(
@@ -716,8 +737,8 @@
     const rightNodes = platPositions
       .map(
         (p) => `
-      <rect x="${rightX + 6}" y="${(p.y - 14).toFixed(1)}" width="${width - rightX - 14}" height="28" rx="2" fill="var(--surface-1)" stroke="${PLAT_COLORS[p.id]}" stroke-width="1.3" />
-      <circle cx="${rightX + 20}" cy="${p.y.toFixed(1)}" r="4" fill="${PLAT_COLORS[p.id]}" />
+      <rect x="${rightX + 6}" y="${(p.y - 14).toFixed(1)}" width="${width - rightX - 14}" height="28" rx="2" fill="var(--surface-1)" stroke="${getPlatColor(p.id)}" stroke-width="1.3" />
+      <circle cx="${rightX + 20}" cy="${p.y.toFixed(1)}" r="4" fill="${getPlatColor(p.id)}" />
       <text x="${rightX + 32}" y="${(p.y + 4).toFixed(1)}" fill="var(--ink-1)" font-family="var(--font-body)" font-size="12" font-weight="600">${escHtml(p.label)}</text>
     `
       )
@@ -884,7 +905,7 @@
     $("#detail-platform-bars").innerHTML = div.entries
       .map((e) => {
         const bm = cat.platform_benchmarks[e.platform_id] || { median: 50 };
-        const col = PLAT_COLORS[e.platform_id] || "var(--accent)";
+        const col = getPlatColor(e.platform_id);
         return `
           <div class="pbar-row">
             <div class="pbar-meta">
@@ -1045,7 +1066,7 @@
       items.push({
         label: `[${c.region}] ${c.name_ko} (${c.name_en})`,
         type: "CATEGORY",
-        run: () => loadOverview(c.id, false),
+        run: () => loadOverview(c.id, null),
       });
     });
     items.push(
@@ -1122,7 +1143,7 @@
 
   function wireEvents() {
     $("#category-select").addEventListener("change", (e) => {
-      loadOverview(e.target.value, false);
+      loadOverview(e.target.value, null);
     });
 
     $("#mode-toggle").addEventListener("click", togglePolarity);
@@ -1250,5 +1271,5 @@
 
   wireEvents();
   loadSchemaConfig();
-  loadOverview(null, false);
+  loadOverview(null, null);
 })();
