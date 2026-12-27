@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ko" data-sig="silicon" data-mode="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GenRank Radar — Cross-LLM Visibility Divergence &amp; Citation Telemetry</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="atelier-body">
+  <div class="app-shell">
+    <!-- Top Instrument Bar -->
+    <header class="top-bar" role="banner">
+      <div class="top-bar-left">
+        <div class="brand-lockup">
+          <span class="signal-dot" aria-hidden="true"></span>
+          <span class="coord-prefix">01 //</span>
+          <h1 class="brand-title">GENRANK RADAR</h1>
+        </div>
+        <span id="source-badge" class="source-badge is-demo" title="현재 데이터 소스 상태">
+          DEMO SNAPSHOT — LIVE API KEY 미연결
+        </span>
+      </div>
+
+      <div class="top-bar-controls">
+        <label class="control-group" for="category-select">
+          <span class="control-label">CATEGORY</span>
+          <select id="category-select" class="machined-select" aria-label="GenRank 카테고리 선택"></select>
+        </label>
+
+        <button id="cmdk-trigger" class="tactile-btn" type="button" title="빠른 검색 및 명령 (Ctrl+K / ⌘K)">
+          <span>SEARCH</span>
+          <kbd class="kbd-chip">⌘K</kbd>
+        </button>
+
+        <button id="inspector-trigger" class="tactile-btn" type="button" title="GenRank API v2 연결 및 스키마 검사기">
+          <span>API INSPECTOR</span>
+        </button>
+
+        <button id="mode-toggle" class="tactile-btn" type="button" aria-label="라이트/다크 테마 전환">
+          <span id="mode-toggle-label">LIGHT</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Provenance & Methodology Notice Strip -->
+    <div id="provenance-strip" class="provenance-strip" role="status">
+      <div class="provenance-text">
+        <span class="mono-tag">GENRANK SCHEMA</span>
+        <span id="provenance-desc">
+          GenRank.com 주간 객관 질문·95% 신뢰구간·인용 출처 구조 기반 분석기 · 현재 오프라인 예시 스냅샷 미리보기 모드입니다.
+        </span>
+      </div>
+      <div class="provenance-actions">
+        <button id="open-inspector-inline" class="inline-link-btn" type="button">LIVE API KEY 연결 테스트 →</button>
+      </div>
+    </div>
+
+    <!-- KPI Hairline Matrix -->
+    <section class="kpi-matrix" aria-label="카테고리 핵심 지표">
+      <div class="kpi-cell">
+        <div class="kpi-label">01 // SIGNIFICANT DIVERGENCE</div>
+        <div class="kpi-value atelier-tabular" id="kpi-div-brands">—</div>
+        <div class="kpi-sub" id="kpi-div-sub">95% CI 비중첩 플랫폼 격차 브랜드</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label">02 // MAX CROSS-LLM SPREAD</div>
+        <div class="kpi-value atelier-tabular is-accent" id="kpi-max-spread">—</div>
+        <div class="kpi-sub" id="kpi-max-spread-sub">최고·최저 AI 추천 점수 차이</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label">03 // WEEKLY RANK SHOCKS</div>
+        <div class="kpi-value atelier-tabular" id="kpi-shocks">—</div>
+        <div class="kpi-sub" id="kpi-shocks-sub">CI 노이즈 초과 주간 유의미 변동</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label">04 // CITATION CONCENTRATION (HHI)</div>
+        <div class="kpi-value atelier-tabular" id="kpi-hhi">—</div>
+        <div class="kpi-sub" id="kpi-hhi-sub">카테고리 인용 출처 집중도 지수</div>
+      </div>
+    </section>
+
+    <!-- Primary View Tabs & Search Filter -->
+    <nav class="view-nav" aria-label="분석 모듈 탭">
+      <div class="tab-rail" role="tablist">
+        <button class="tab-btn is-active" role="tab" aria-selected="true" data-view="divergence" type="button">
+          <span class="tab-idx">01</span>
+          <span>교차 AI 격차 매트릭스</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="momentum" type="button">
+          <span class="tab-idx">02</span>
+          <span>주간 순위 쇼크 · SNR</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="citations" type="button">
+          <span class="tab-idx">03</span>
+          <span>인용 출처 의존성 그래프</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="export" type="button">
+          <span class="tab-idx">04</span>
+          <span>벤치마크 카드 내보내기</span>
+        </button>
+      </div>
+
+      <div class="filter-rail">
+        <input
+          id="brand-filter-input"
+          class="machined-input"
+          type="search"
+          placeholder="브랜드 · 도메인 필터..."
+          aria-label="브랜드 또는 도메인 필터"
+        />
+        <label class="toggle-chip">
+          <input id="sig-only-checkbox" type="checkbox" />
+          <span>유의미(95% CI 초과)만 보기</span>
+        </label>
+      </div>
+    </nav>
+
+    <!-- Operational State Banner (Error / Empty / Loading Override) -->
+    <div id="state-overlay" class="state-overlay hidden" role="alert"></div>
+
+    <!-- Main Focal Asymmetry Workspace (62% Primary Matrix / 38% Recessed Inspector) -->
+    <main class="workspace-grid" id="workspace-main">
+      <section class="primary-pane" aria-live="polite">
+        <div id="view-divergence" class="view-panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">01 // CROSS-LLM VISIBILITY DIVERGENCE MATRIX</div>
+              <h2 class="panel-title">ChatGPT · Claude · Gemini · Naver AI Briefing 추천 격차 &amp; 95% CI</h2>
+            </div>
+            <div class="legend-inline" aria-label="플랫폼 범례">
+              <span class="legend-item"><i class="dot-plat plat-chatgpt"></i>GPT</span>
+              <span class="legend-item"><i class="dot-plat plat-claude"></i>CLD</span>
+              <span class="legend-item"><i class="dot-plat plat-gemini"></i>GEM</span>
+              <span class="legend-item"><i class="dot-plat plat-naver_ai"></i>NVR</span>
+              <span class="legend-item"><i class="dot-plat plat-gap"></i>비중첩 격차</span>
+            </div>
+          </div>
+          <div id="divergence-chart-well" class="chart-well"></div>
+          <div class="table-wrap">
+            <table class="data-table" id="divergence-table">
+              <thead>
+                <tr>
+                  <th>BRAND</th>
+                  <th class="num">AVG</th>
+                  <th class="num">SPREAD</th>
+                  <th class="num">95% CI GAP</th>
+                  <th>MAX → MIN PLATFORM</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="divergence-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="view-momentum" class="view-panel hidden">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">02 // WEEKLY RANK SHOCK &amp; MOMENTUM DETECTOR</div>
+              <h2 class="panel-title">주간 변동폭(WoW) 대 95% 신뢰구간 노이즈 플로어(SNR) 판정</h2>
+            </div>
+            <div class="seg-group" role="group" aria-label="모멘텀 상태 필터">
+              <button class="seg-btn is-active" data-mom-filter="ALL" type="button">ALL</button>
+              <button class="seg-btn" data-mom-filter="BREAKOUT" type="button">BREAKOUT</button>
+              <button class="seg-btn" data-mom-filter="SHOCK_DROP" type="button">SHOCK DROP</button>
+              <button class="seg-btn" data-mom-filter="WITHIN_CI_NOISE" type="button">CI NOISE</button>
+            </div>
+          </div>
+          <div id="momentum-chart-well" class="chart-well"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>BRAND</th>
+                  <th class="num">RANK (Δ)</th>
+                  <th class="num">LATEST</th>
+                  <th class="num">WoW Δ</th>
+                  <th class="num">NOISE FLOOR</th>
+                  <th class="num">SNR</th>
+                  <th>VERDICT</th>
+                </tr>
+              </thead>
+              <tbody id="momentum-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="view-citations" class="view-panel hidden">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">03 // CITATION SOURCE DEPENDENCY GRAPH</div>
+              <h2 class="panel-title">카테고리 AI 추천을 지배하는 인용 도메인 → 플랫폼 흐름 및 단일 출처 리스크</h2>
+            </div>
+            <div id="citation-risk-pill" class="status-pill">—</div>
+          </div>
+          <div id="citation-flow-well" class="chart-well"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>CITATION DOMAIN</th>
+                  <th>TYPE</th>
+                  <th class="num">SHARE %</th>
+                  <th class="num">GPT</th>
+                  <th class="num">CLD</th>
+                  <th class="num">GEM</th>
+                  <th class="num">NVR</th>
+                </tr>
+              </thead>
+              <tbody id="citation-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="view-export" class="view-panel hidden">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">04 // BRAND VS CATEGORY BENCHMARK EXPORTER</div>
+              <h2 class="panel-title">실무 보고용 브랜드 대 카테고리 벤치마크 카드 (Markdown · CSV)</h2>
+            </div>
+            <div class="export-actions">
+              <button id="btn-copy-md" class="tactile-btn" type="button">COPY MARKDOWN</button>
+              <button id="btn-dl-md" class="tactile-btn is-primary" type="button">DOWNLOAD .MD</button>
+              <button id="btn-dl-csv" class="tactile-btn" type="button">DOWNLOAD .CSV</button>
+            </div>
+          </div>
+          <div id="export-summary-cards" class="export-meta-grid"></div>
+          <div class="export-preview-wrap">
+            <div class="export-preview-bar">
+              <span class="mono-tag">MARKDOWN PREVIEW</span>
+              <span id="export-feedback" class="export-feedback" aria-live="polite"></span>
+            </div>
+            <pre id="export-markdown-preview" class="code-well atelier-tabular"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Recessed Brand Telemetry & Deep-Dive Pane (38%) -->
+      <aside class="secondary-pane" aria-label="선택 브랜드 정밀 텔레메트리">
+        <div class="recessed-panel">
+          <div class="panel-kicker">TELEMETRY INSPECTOR // SELECTED BRAND</div>
+          <div class="inspector-brand-head">
+            <div>
+              <h3 id="detail-brand-name" class="detail-brand-name">—</h3>
+              <div id="detail-brand-domain" class="detail-brand-domain atelier-tabular">—</div>
+            </div>
+            <div class="rank-badge">
+              <span class="rank-badge-label">OVERALL</span>
+              <span id="detail-brand-rank" class="rank-badge-num atelier-tabular">#—</span>
+            </div>
+          </div>
+
+          <div class="detail-metric-strip">
+            <div class="mini-well">
+              <span class="mini-label">CROSS-LLM SPREAD</span>
+              <strong id="detail-spread" class="mini-val atelier-tabular">—</strong>
+            </div>
+            <div class="mini-well">
+              <span class="mini-label">WoW SNR</span>
+              <strong id="detail-snr" class="mini-val atelier-tabular">—</strong>
+            </div>
+            <div class="mini-well">
+              <span class="mini-label">SOURCE HHI</span>
+              <strong id="detail-hhi" class="mini-val atelier-tabular">—</strong>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-subhead">PLATFORM SCORE VS CATEGORY MEDIAN</div>
+            <div id="detail-platform-bars" class="platform-bars"></div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-subhead">BRAND TOP CITATION CONCENTRATION</div>
+            <div id="detail-citations" class="citation-mini-list"></div>
+          </div>
+
+          <div class="detail-section">
+            <div class="section-subhead">DIAGNOSTIC ACTION SIGNAL</div>
+            <p id="detail-diagnosis" class="diagnosis-copy">—</p>
+            <div class="detail-quick-actions">
+              <button id="detail-open-export" class="tactile-btn is-primary full-width" type="button">
+                이 브랜드 벤치마크 리포트 열기 →
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <div class="footer-left">
+        <span class="mono-tag">GENRANK RADAR</span>
+        <span>Built strictly on GenRank.com weekly multi-LLM visibility, 95% CI, and citation telemetry.</span>
+      </div>
+      <div class="footer-right atelier-tabular">
+        <span>API BASE: https://www.genrank.com/api/v2</span>
+        <span>·</span>
+        <span>SHORTCUT: ⌘K / Ctrl+K</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Slide-over API Connection & Schema Inspector Drawer -->
+  <div id="inspector-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="inspector-drawer" class="inspector-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="inspector-title">
+    <div class="drawer-header">
+      <div>
+        <div class="panel-kicker">API v2 // CONNECTION &amp; SCHEMA INSPECTOR</div>
+        <h2 id="inspector-title" class="drawer-title">GenRank.com Live API 연결 검증</h2>
+      </div>
+      <button id="inspector-close" class="tactile-btn" type="button">CLOSE [ESC]</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-block">
+        <div class="section-subhead">1. LIVE CREDENTIAL &amp; ENDPOINT TEST</div>
+        <p class="drawer-note">
+          <a href="https://www.genrank.com/ko-kr/contest" target="_blank" rel="noopener noreferrer">genrank.com/ko-kr/contest</a>에서
+          공모전 참가 등록(1,000 req/day) 후 발급받은 API 키를 입력하거나 서버 환경 변수 <code>GENRANK_API_KEY</code>로 설정하세요.
+          입력한 키는 브라우저 저장소에 기록되지 않으며 세션 내 프록시 테스트에만 사용됩니다.
+        </p>
+
+        <label class="form-field">
+          <span>GENRANK API KEY (SESSION ONLY · NEVER STORED)</span>
+          <input id="api-key-input" class="machined-input" type="password" autocomplete="off" placeholder="서버 환경변수 GENRANK_API_KEY 미설정 시 여기에 입력" />
+        </label>
+
+        <div class="form-row">
+          <label class="form-field">
+            <span>BASE URL</span>
+            <input id="api-base-input" class="machined-input atelier-tabular" type="text" value="https://www.genrank.com/api/v2" />
+          </label>
+          <label class="form-field">
+            <span>ENDPOINT PATH</span>
+            <input id="api-path-input" class="machined-input atelier-tabular" type="text" value="/categories" />
+          </label>
+        </div>
+
+        <div class="drawer-btn-row">
+          <button id="btn-run-probe" class="tactile-btn is-primary" type="button">RUN LIVE /api/v2 PROBE</button>
+          <button id="btn-try-live-load" class="tactile-btn" type="button">LIVE 데이터 로드 시도</button>
+        </div>
+
+        <pre id="probe-output" class="code-well atelier-tabular">Ready. Click "RUN LIVE /api/v2 PROBE" to verify live HTTP status, latency, and JSON schema keys.</pre>
+      </div>
+
+      <div class="drawer-block">
+        <div class="section-subhead">2. CONFIGURABLE ENDPOINT MAP (config/endpoints.json)</div>
+        <pre id="schema-config-view" class="code-well atelier-tabular">Loading schema...</pre>
+      </div>
+
+      <div class="drawer-block">
+        <div class="section-subhead">3. OPERATIONAL UI STATE VERIFIER</div>
+        <p class="drawer-note">
+          심사 및 QA용 상태 검증 컨트롤: 실제 로딩 스켈레톤·빈 결과·네트워크 오류 복구 UI를 즉시 확인할 수 있습니다.
+        </p>
+        <div class="seg-group">
+          <button class="seg-btn is-active" data-sim-state="NORMAL" type="button">NORMAL</button>
+          <button class="seg-btn" data-sim-state="LOADING" type="button">LOADING</button>
+          <button class="seg-btn" data-sim-state="EMPTY" type="button">EMPTY</button>
+          <button class="seg-btn" data-sim-state="ERROR" type="button">ERROR</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ⌘K Command Palette Modal -->
+  <div id="cmdk-backdrop" class="modal-backdrop hidden" aria-hidden="true"></div>
+  <div id="cmdk-modal" class="cmdk-modal hidden" role="dialog" aria-modal="true" aria-label="빠른 명령 팔레트">
+    <div class="cmdk-input-wrap">
+      <span class="coord-prefix">⌘K //</span>
+      <input id="cmdk-input" class="cmdk-input" type="text" placeholder="브랜드, 카테고리, 인용 도메인, 뷰 이동, 내보내기 검색..." autocomplete="off" />
+      <kbd class="kbd-chip">ESC</kbd>
+    </div>
+    <ul id="cmdk-list" class="cmdk-list" role="listbox"></ul>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

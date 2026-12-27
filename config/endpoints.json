@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0.0",
+  "base_url": "https://www.genrank.com/api/v2",
+  "auth": {
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "alt_header": "X-API-Key",
+    "env_var": "GENRANK_API_KEY"
+  },
+  "timeout_seconds": 12,
+  "endpoints": {
+    "health": "/health",
+    "categories": "/categories",
+    "rankings": "/rankings",
+    "brand_history": "/brands/{brand_id}/history",
+    "citations": "/categories/{category_id}/citations"
+  },
+  "query_params": {
+    "region": "region",
+    "category": "category",
+    "weeks": "weeks"
+  },
+  "field_mapping": {
+    "categories_key": "categories",
+    "brands_key": "brands",
+    "citations_key": "citations",
+    "score_key": "score",
+    "ci_low_key": "ci_low",
+    "ci_high_key": "ci_high",
+    "rank_key": "rank",
+    "prev_rank_key": "prev_rank"
+  },
+  "notes": "After registering at https://www.genrank.com/ko-kr/contest (1,000 req/day contest quota), verify the exact /api/v2 route paths and response keys from your logged-in API dashboard and update only this JSON file if any path or field name differs."
+}
