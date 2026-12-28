@@ -12,17 +12,15 @@
 
 ## Mobile (`360×740`) & Desktop (`1440×900`) Live Captures
 
-Verified with real headless Google Chrome across `320×568`, `360×740`, `390×844`, `430×932`, and `1440×900` (`0 px` horizontal overflow, `34/34` interactive tap targets `>= 44 px`, `0` console errors — full measurements in [`docs/device.md`](docs/device.md)):
+Verified directly against live production (`https://genrank-radar.onrender.com`, `16` Korean regions, `96` eligible AI responses, `192` unique center pages, `248` sitemap URLs) with real headless Google Chrome across `320×568`–`1440×900` (`0 px` horizontal overflow, `54/54` interactive tap targets `>= 44 px`, `0` console errors, `83/83` audited live routes returning HTTP `200` with unique `<title>`, `<meta description>`, JSON-LD, and actual OG PNG SHA-256 bytes — full measurements in [`docs/device.md`](docs/device.md) and [`docs/url-check.json`](docs/url-check.json)):
 
-| Mobile Hero (`360×740`) | Mobile Tactile Water Glass (`360×740`) | Mobile 4-Stage Pass (`360×740`) |
+| Mobile Hero (`360×740`, Live) | Mobile Tactile Water Glass (`360×740`, Live) | Mobile 4-Stage Pass (`360×740`, Live) |
 | :---: | :---: | :---: |
 | ![Mobile Home 360x740](docs/screenshots/mobile-360x740-home.png) | ![Mobile Glass 360x740](docs/screenshots/mobile-360x740-glass.png) | ![Mobile Return Pass 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
 
-| Desktop Nightstand Workspace (`1440×900`, Offline Demo) | Desktop `/nationwide` Audit Layout (`1440×900`, Offline Demo) |
+| Desktop Nightstand Workspace (`1440×900`, Live) | Desktop Nationwide 16-Region Audit (`1440×900`, Live) |
 | :---: | :---: |
 | ![Desktop Home 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![Desktop Nationwide 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
-
-> *Note: Local repository screenshots above were captured in offline Gangnam demo mode (`GENRANK_API_KEY` unset, showing the honest offline demo banner); live production at https://genrank-radar.onrender.com aggregates all 16 Korean regions live.*
 
 ---
 
@@ -37,9 +35,10 @@ Auditing **all 16 Korean regions × 6 AI models (`96` live eligible responses, w
 | Responses stating a **specific water-cutoff time** (`water_specific`) | **`1 / 96`** | **`1.0%`** |
 | Responses mentioning **prescribed medication warnings** (BP/diabetes/anticoagulants) | **`1 / 96`** | **`1.0%`** |
 | Responses with **zero fasting or water preparation mention** (`none`) | **`65 / 96`** | **`67.7%`** |
-| **Per-AI-Model Water Cutoff Spread** (Gangnam `09:00` checkup, switching AI models alone) | **`5.0 hours`** | `20:00` ↔ `01:00` |
+| **Per-AI-Model Rank-#1 Water Cutoff Spread** (Gangnam `09:00` checkup, switching AI models alone) | **`4.0 hours`** | `21:00` ↔ `01:00` |
+| **Overall Regional Hospital Water Cutoff Spread** (Gangnam `09:00` recommended centers) | **`5.0 hours`** | `20:00` ↔ `01:00` |
 
-- **Switching Which AI You Asked Shifts Tonight's Water Cutoff by 5 Hours**: In live Gangnam `2026-12-27` measurements for the exact same `09:00 AM` exam, `GPT-6 Luna` and `Google AI Overviews` rank **SNUH Gangnam Center (`01:00`, 8h prior)** #1, `Naver AI Briefing` ranks **Samsung Medical Center (`23:00`, `min(24:00, exam-10h)`)** #1, `Claude Haiku 5.5` ranks **Gangnam Severance (`21:00`)** #1, and `Gemini 3.5 Flash-Lite` recommends **KMI (`20:00`)** — a **5.0-hour swing** purely from which AI answered yesterday's search.
+- **Switching Which AI You Asked Shifts Tonight's Water Cutoff by 4 Hours (and 5 Hours Across Recommended Centers)**: In live Gangnam `2026-12-27` measurements for the exact same `09:00 AM` exam, `GPT-6 Luna` and `Google AI Overviews` rank **SNUH Gangnam Center (`01:00`, 8h prior)** #1, `Naver AI Briefing` ranks **Samsung Medical Center (`23:00`, `min(24:00, exam-10h)`)** #1, and `Claude Haiku 5.5` ranks **Gangnam Severance (`21:00`)** #1 — a **4.0-hour swing** purely across Rank-#1 AI picks (while `Gemini 3.5 Flash-Lite` and `Naver AI Tab` rank unverified local clinics #1 and honestly display official-guide verification without promoting Rank #2; across all verified Gangnam recommended centers including `KMI 20:00`, the spread reaches **5.0 hours**).
 - **Per-AI-Model Complete Omission Breakdown (`none` across 16 regions, `2026-12-27`)**: `GPT-6 Luna` `14/16`, `Claude Haiku 5.5` `13/16`, `Gemini 3.5 Flash-Lite` `13/16`, `Naver AI Briefing` `9/16`, `Naver AI Tab` `9/16`, `Google AI Overviews` `7/16`.
 - **Strict Medical Honesty (`identity_verified` vs. `has_numeric_cutoff`)**: Branch- and region-scoped matching (`allowed_regions` + `exclude_keywords`) prevents cross-branch misattribution (e.g., Bundang SNUH is never matched to SNUH Gangnam). Conditional instructions (e.g., *"until bedtime"*, or afternoon exams without an explicit official PM cutoff) and unverified centers **never display guessed numeric times** — they link directly to official hospital instructions instead.
 

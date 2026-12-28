@@ -1,30 +1,30 @@
 # Mobile & Desktop Viewport Verification (`docs/device.md`)
 
-> Verified with real headless Google Chrome (`--headless=new`, Chrome DevTools Protocol) across 5 mobile and desktop viewports (`320×568`, `360×740`, `390×844`, `430×932`, `1440×900`) on `/` and `/nationwide`.
+> Verified directly against live production (`https://genrank-radar.onrender.com`, commit `454dc9a`, live GenRank API v2 week `2026-12-27`, all `16` Korean regions, `96` eligible responses, zero offline demo banner) with real headless Google Chrome (`--headless=new`, Chrome DevTools Protocol) across 5 mobile and desktop viewports (`320×568`, `360×740`, `390×844`, `430×932`, `1440×900`) on `/` and `/nationwide`.
 
-## 1. Visual Proof Captures
+## 1. Live Production Visual Proof Captures
 
 | Mobile Home (`360×740`, 2x DPR) | Mobile Tactile Water Glass (`360×740`, 2x DPR) | Mobile 4-Stage Return Pass (`360×740`, 2x DPR) |
 | :---: | :---: | :---: |
 | ![Mobile Home 360x740](screenshots/mobile-360x740-home.png) | ![Mobile Glass 360x740](screenshots/mobile-360x740-glass.png) | ![Mobile Return Pass 360x740](screenshots/mobile-360x740-return-pass.png) |
 
-| Mobile `/nationwide` Layout (`390×844`, Offline Demo) | Desktop Nightstand Workspace (`1440×900`, Offline Demo) | Desktop `/nationwide` Layout (`1440×900`, Offline Demo) |
+| Mobile Nationwide 16-Region Audit (`390×844`, 2x DPR) | Desktop Nightstand Workspace (`1440×900`, Live) | Desktop Nationwide 16-Region Audit (`1440×900`, Live) |
 | :---: | :---: | :---: |
 | ![Mobile Nationwide 390x844](screenshots/mobile-390x844-nationwide.png) | ![Desktop Home 1440x900](screenshots/desktop-1440x900-home.png) | ![Desktop Nationwide 1440x900](screenshots/desktop-1440x900-nationwide.png) |
 
 ---
 
-## 2. Automated Real-Browser DOM Measurements
+## 2. Automated Real-Browser DOM Measurements (Live Production)
 
-All metrics below were collected directly via CDP `Runtime.evaluate` inside headless Chrome (zero console errors, zero uncaught exceptions):
+All metrics below were collected directly via CDP `Runtime.evaluate` inside headless Chrome against live `https://genrank-radar.onrender.com` (`demoBannerHidden: true`, zero console errors, zero uncaught exceptions):
 
 | Route | Viewport | DPR | `scrollWidth` vs `innerWidth` | Horizontal Overflow | `body` Font Size | `h1` Font Size | `word-break` | Tabular Numerals | Interactive Tap Targets `>= 44px` | Console Errors |
 |---|---|---:|---|---:|---:|---:|---|---|---:|---:|
-| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`34 / 34`** (`min 44 px`) | **`0`** |
-| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`34 / 34`** (`min 44 px`) | **`0`** |
-| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`34 / 34`** (`min 44 px`) | **`0`** |
-| `/` | `430×932` (Plus/Max) | 2× | `430 <= 430` | **`0 px`** | `16.0 px` | `23.7 px` | `keep-all` | `lining-nums tabular-nums` | **`34 / 34`** (`min 44 px`) | **`0`** |
-| `/` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `16.0 px` | `33.9 px` | `keep-all` | `lining-nums tabular-nums` | **`34 / 34`** (`min 44 px`) | **`0`** |
+| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`54 / 54`** (`min 44 px`) | **`0`** |
+| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`54 / 54`** (`min 44 px`) | **`0`** |
+| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **`54 / 54`** (`min 44 px`) | **`0`** |
+| `/` | `430×932` (Plus/Max) | 2× | `430 <= 430` | **`0 px`** | `16.0 px` | `23.7 px` | `keep-all` | `lining-nums tabular-nums` | **`54 / 54`** (`min 44 px`) | **`0`** |
+| `/` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `16.0 px` | `33.9 px` | `keep-all` | `lining-nums tabular-nums` | **`54 / 54`** (`min 44 px`) | **`0`** |
 | `/nationwide` | `390×844` (Mobile) | 2× | `390 <= 390` | **`0 px`** | `16.0 px` | `22.4 px` | `keep-all` | `lining-nums tabular-nums` | **All `>= 44 px`** | **`0`** |
 | `/nationwide` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `16.0 px` | `33.9 px` | `keep-all` | `lining-nums tabular-nums` | **All `>= 44 px`** | **`0`** |
 
