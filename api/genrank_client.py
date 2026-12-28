@@ -555,8 +555,13 @@ class GenRankClient:
         if not raw_cats:
             raise ValueError("Live /api/v2/categories returned no populated categories.")
 
-        # Level-0 umbrella roots return empty /matrix cells; prefer level >= 1 populated categories
-        sub_cats = [c for c in raw_cats if int(c.get("level") or 0) >= 1]
+        # Top-level umbrella roots (level=1, parent_key=None) return empty /matrix cells;
+        # filter to child categories (parent_key present or level >= 2) so the landing view
+        # always opens with populated 6-model Cross-LLM Wilson 95% CI divergence data.
+        sub_cats = [
+            c for c in raw_cats
+            if c.get("parent_key") or int(c.get("level") or 0) >= 2
+        ]
         if sub_cats:
             raw_cats = sub_cats
 

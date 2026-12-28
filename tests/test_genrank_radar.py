@@ -247,8 +247,8 @@ class ClientAndSecurityTests(unittest.TestCase):
             if "/categories?" in url:
                 return {
                     "categories": [
-                        {"key": "products", "name_ko": "제품", "name_en": "Products", "level": 0, "questions": 1290, "brands": 20},
-                        {"key": "products-fashion", "name_ko": "패션", "name_en": "Fashion", "level": 1, "questions": 211, "brands": 20},
+                        {"key": "products", "parent_key": None, "name_ko": "제품", "name_en": "Products", "level": 1, "questions": 1290, "brands": 20},
+                        {"key": "products-fashion", "parent_key": "products", "name_ko": "패션", "name_en": "Fashion", "level": 2, "questions": 211, "brands": 20},
                     ]
                 }
             if "/products-fashion/rankings" in url:
