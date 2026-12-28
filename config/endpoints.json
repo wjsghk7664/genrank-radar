@@ -1,8 +1,9 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "base_url": "https://www.genrank.com/api/v2",
   "default_language": "ko",
   "cache_ttl_seconds": 600,
+  "week_check_interval_seconds": 300,
   "auth": {
     "header": "Authorization",
     "prefix": "Bearer ",
@@ -17,7 +18,12 @@
     "matrix": "/categories/{key}/matrix",
     "history": "/categories/{key}/history",
     "citations": "/categories/{key}/citations",
+    "questions": "/categories/{key}/questions",
+    "question_results": "/questions/{slug}/results",
     "graph": "/categories/{key}/graph",
+    "entity_overview": "/entities/{id}/overview",
+    "entity_search": "/entities/search",
+    "runs": "/runs",
     "models": "/models",
     "sources": "/sources",
     "methodology": "/methodology"
@@ -29,16 +35,6 @@
     "top": "top",
     "urls": "urls"
   },
-  "field_mapping": {
-    "categories_key": "categories",
-    "brands_key": "brands",
-    "citations_key": "citations",
-    "score_key": "score",
-    "ci_low_key": "ci_low",
-    "ci_high_key": "ci_high",
-    "rank_key": "rank",
-    "prev_rank_key": "previous_rank"
-  },
   "attribution": "출처: GenRank.com",
-  "notes": "Aligned 1:1 with official GenRank.com API v2 (/data/api, /api/v2/docs). Calls GET /categories, /categories/{key}/rankings, /categories/{key}/matrix, /categories/{key}/history, and /categories/{key}/citations server-side with Authorization: Bearer <GENRANK_API_KEY>, ETag support, and 600s TTL caching."
+  "notes": "Aligned 1:1 with official GenRank.com API v2 (/api/v2/openapi.json). Calls /runs (for automatic week-change cache invalidation), /categories, /categories/{key}/rankings, /matrix, /history, /citations, and /categories/{key}/questions server-side with Authorization: Bearer <GENRANK_API_KEY> and ETag support."
 }

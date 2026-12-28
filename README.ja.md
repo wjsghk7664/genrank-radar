@@ -1,64 +1,54 @@
-# GenRank Radar — 複数 AI 間のブランド推奨格差・信頼区間・引用元トラッカー
+# 買う？買わない？（Salkka-Malkka）— GenRank.com API v2 連動・購入直前ブラインド判定ツール
 
-**言語**: [English](README.md) | [한국어](README.ko.md) | [简体中文](README.zh-CN.md) | **日本語**
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**GenRank Radar** は、**GenRank.com 2027 開発コンテスト**向けに構築された依存パッケージ不要（Zero-dependency）のテレメトリ Web アプリケーションです。すべての主要モジュールが GenRank.com 独自の週次マルチ AI 計測構造（`ChatGPT`・`Claude`・`Gemini`・`Naver AI Briefing` の可視性スコア、95% 信頼区間、週次順位推移、引用元ドメイン構成）を前提に設計されており、GenRank.com のデータから直接的な実務インサイトを引き出します。
+**ライブ公開 URL**: https://genrank-radar.onrender.com  
+**データ出典**: `출처: GenRank.com`（公式週次ライブ API v2）
 
----
+## サービス概要
 
-## 実装済みの主要機能
+**《買う？買わない？（살까 말까）》** は、**今夜ネットショップの購入ボタンを押す直前**に「PR記事やステマ口コミに流されていないか」を確認したい一般消費者のための意思決定ツールです。
 
-1. **01 // クロス AI 可視性乖離マトリクス（Cross-LLM Divergence Matrix）**
-   - 4 つの AI プラットフォームにおけるブランド可視性スコアと正確な **95% 信頼区間（CI）エラーバー**を Tufte インライン SVG チャートで可視化します。
-   - 最高スコア AI と最低スコア AI の **95% 信頼区間が重複しない統計的有意格差**（$\text{CI}_{\text{low}}(\max) > \text{CI}_{\text{high}}(\min)$）を自動検出します。
-2. **02 // 週次ランクショック・モメンタム検知（Weekly Rank Shock & SNR）**
-   - 前週比スコア変動（$\Delta s$）を合成 95% CI ノイズフロア（$\sqrt{\text{hw}_t^2 + \text{hw}_{t-1}^2}$）と比較します。
-   - 統計的に有意な **`BREAKOUT`（急上昇）**・**`SHOCK_DROP`（急落）**とサンプリング誤差内の **`WITHIN_CI_NOISE`** を明確に分離し、6 週間推移と 95% CI バンドを表示します。
-3. **03 // 引用元ドメイン依存性グラフ（Citation Source Dependency Graph）**
-   - Web ドメインから各 AI プラットフォームへの引用構成比を二部（Bipartite）SVG フロー図で描画し、**ハーフィンダール・ハーシュマン指数（`HHI`）**により単一引用元への集中リスク（`LOW` / `ELEVATED` / `CRITICAL`）を評価します。
-4. **04 // ブランド対カテゴリ ベンチマークカード出力 & `⌘K` コマンドパレット**
-   - 選択ブランドとカテゴリ中央値・P75・首位スコアを 4 プラットフォーム別に比較し、ワンクリックで **Markdown コピー**、**`.md` ダウンロード**、UTF-8 BOM 付き **`.csv` ダウンロード**を実行できます。
-   - `⌘K`（`Ctrl+K`）コマンドパレット、ライト／ダーク切替（`ATELIER SILICON`）、全稼働ステート（`LIVE/DEMO`・`LOADING`・`EMPTY`・`ERROR`）、リアルタイム **API Connection & Schema Inspector** ドロワーを備えています。
+単なる順位表やダッシュボードではなく、リアルタイムの **GenRank.com API v2** 週次データを 3 つの体験へ組み替えました：
 
----
+1. **ブランド名を隠したブラインド二択対決（`/`、`/c/{category_key}`）**：2 つの実在ブランドの名称を隠した状態で、6 つの AI モデルの推薦率と 95% Wilson 信頼区間の差、直近 11 週の推移、引用元エコシステム構成（ブログ・コミュニティ / 動画レビュー / EC サイト）のみを見て選択します。選んだ瞬間にブランド名と隠れたプラットフォーム偏りが明かされます。
+2. **予算・1 日あたりコストを加味した 1 分購入判定＆7 日間保留ワークフロー（`/vs/{category_key}/{slug_a}/{slug_b}`、`/calendar/cooling-off.ics`）**：GenRank の実測データに購入予定価格・使用予定月数（1 日あたりの使用単価）・購入目的（コスパ重視 / ギフト / 長期利用）を組み合わせ、結果画面からそのまま次の行動へ進めます：
+   - 翌週月曜日の GenRank 新規計測週に合わせた **7 日間保留カレンダー（`.ics`）のダウンロード**
+   - ブラウザの **7 日保留リスト保存**（翌週以降に再訪問すると、保存時と最新週の順位・推薦率変化を自動比較）
+   - 家族や友人に二択投票を依頼できる **専用共有リンク**（`navigator.share` / クリップボードコピー）
+   - 最安値検索・リアルなデメリット動画レビューへのワンクリック遷移
+3. **100% サーバーサイドレンダリング（SSR）のカテゴリ・ブランド・質問別個別 URL（`/c/{key}`、`/e/{key}/{slug}`、`/q/{key}/{question_slug}`）**：初期 HTML 内にリアルタイム実測データ、ページ別 `<title>`・`<meta name="description">`・標準ライブラリのみで生成する `1200×630` PNG `og:image`（`/og/card.png`）・JSON-LD・`/robots.txt`・`/sitemap.xml`・計測週表記、および公式 `GenRank.com` 各ページ（`/ko-kr/c/...`、`/ko-kr/w/.../c/...`、`/ko-kr/e/...`、`/ko-kr/q/...`、`/ko-kr/sources`）への直接リンクを備えています。
 
-## クイックスタート（外部依存ゼロ）
+## 使用している GenRank.com API v2 エンドポイント
 
-**Python 3.10+** の標準ライブラリのみで動作します（`pip install` 不要）。
+すべての API 通信はサーバー側で `Authorization: Bearer <GENRANK_API_KEY>` 環境変数のみを用いて実行し、ブラウザやリポジトリへキーを露出しません：
+
+- `GET /api/v2/runs?language=ko&weeks=4` — 最新の完了計測週（`week_start`）を確認し、新しい週のデータが公開された時点でキャッシュを自動破棄・再取得します。
+- `GET /api/v2/categories?language=ko&limit=200` — 韓国語ショッピングカテゴリ一覧を取得。
+- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — 最新および前週のブランド順位を取得。
+- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — 各 AI モデルの試行・言及回数から Wilson 95% 信頼区間を算出。
+- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — 週次推移とノイズフロア比（SNR）による急上昇・急落判定。
+- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — 引用ドメイン比率と情報源エコシステム分類。
+- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — 実際の購入相談質問一覧を取得。
+- `GET /api/v2/questions/{slug}/results?language=ko` — 個別質問ページ（`/q/{key}/{slug}`）向けの推薦ブランドを取得。
+
+## ローカル起動・テスト実行
+
+外部パッケージ不要（Python 3.10+ 標準ライブラリのみ）：
 
 ```bash
-cd contests/genrank2027/app
+export GENRANK_API_KEY="取得した_GenRank_API_v2_キー"
 python server.py
+# http://127.0.0.1:8787 を開く
 ```
 
-ブラウザで `http://127.0.0.1:8787` を開きます。
-
-### ライブ `GENRANK_API_KEY` の接続方法（公式 GenRank API v2）
-
-1. `https://www.genrank.com/ko-kr/contest` で参加登録（`30回/分・1,000回/日・10,000回/月`、`2027-01-19` まで）を行い、`https://www.genrank.com/api-key` で `grk_...` キーを発行します。
-2. ソースコードにキーを直書きせず、環境変数から渡します。
-   ```powershell
-   $env:GENRANK_API_KEY = "grk_your_live_key"
-   python server.py
-   ```
-3. `GENRANK_API_KEY` が設定されると、バックエンドは公式 GenRank API v2（`GET /categories`・`/categories/{key}/rankings`・`/categories/{key}/matrix` の `mentions`/`trials` からの厳密 Wilson 95% CI・`/categories/{key}/history`・`/categories/{key}/citations`）を `Authorization: Bearer`、`language=ko`、`ETag`（`If-None-Match`）、`600秒` サーバー TTL キャッシュ付きで自動連携し、画面に **`출처: GenRank.com`** を明示します。
-4. クラウドデプロイ用 `Dockerfile`・`render.yaml`（`PORT` 自動バインド＋ `GENRANK_API_KEY` シークレット設定）を同梱し、`14/14` の単体・v2 モック・HTTP E2E テストを通過しています。
-
-> **データ出典の明示**: `GENRANK_API_KEY` 未設定時は、ヘッダー・バナー・出力レポートすべてに **`DEMO SNAPSHOT — LIVE API KEY 미연결`** を明記し、オフラインプレビューデータとライブ API 応答を混同しない設計としています。
-
----
-
-## 静的ホスティング対応
-
-`static/` ディレクトリは Cloudflare Pages・Vercel・GitHub Pages へそのまま静的デプロイ可能です。Python プロキシが存在しない環境では、クライアント側でのオフラインスナップショット表示と Markdown/CSV 出力へ自動的に切り替わります。
-
----
-
-## 自動テストと検証
+自動テスト実行（統計計算、ブラインド対決、`.ics` カレンダー、PNG OG 画像、週次キャッシュ自動更新、SSR/SEO ルート、セキュリティ検証）：
 
 ```bash
-cd contests/genrank2027/app
 python -m unittest discover -s tests -v
 ```
 
-95% CI 非重複判定、週次 SNR ショック分類、HHI 引用集中度、Markdown/CSV 出力、許可ホスト検証（`genrank.com` 限定）、ローカル HTTP E2E、およびセキュリティ・規定準拠チェックを一括検証します。
+## 出典・ライセンス
+
+- データ出典：**출처: GenRank.com**（https://www.genrank.com）
+- MIT License。

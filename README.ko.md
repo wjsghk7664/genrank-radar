@@ -1,64 +1,54 @@
-# GenRank Radar — 교차 AI 브랜드 추천 격차 · 신뢰구간 · 인용 출처 추적기
+# 살까 말까 (Salkka-Malkka) — 결제 직전 블라인드 판독기 (GenRank.com API v2)
 
-**언어**: [English](README.md) | **한국어** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**GenRank Radar**는 **GenRank.com 개발 공모전 2027**을 위해 제작된 무의존성(Zero-dependency) 텔레메트리 웹 애플리케이션입니다. 모든 핵심 분석 모듈이 GenRank.com 고유의 주간 다중 AI 측정 구조(`ChatGPT`, `Claude`, `Gemini`, `Naver AI Briefing` 가시성 점수, 95% 신뢰구간, 주간 순위 시계열, 인용 출처 비중)를 필수 입력으로 설계되어, GenRank.com 데이터로부터 직접적인 실무 인사이트를 도출합니다.
+**라이브 배포**: https://genrank-radar.onrender.com  
+**데이터 출처**: `출처: GenRank.com` (공식 주간 라이브 API v2)
 
----
+## 어떤 서비스인가요?
 
-## 핵심 구현 기능 (100% 실제 동작)
+**《살까 말까 — 결제 직전 블라인드 판독기》**는 **오늘 밤 쇼핑몰에서 결제 버튼을 누르기 직전**, 블로그 체험단·협찬 후기에 속는 건 아닐지 망설이는 실제 소비자를 위해 만든 결제 전 의사결정 도구입니다.
 
-1. **01 // 교차 AI 가시성 격차 매트릭스 (Cross-LLM Divergence Matrix)**
-   - 4개 AI 플랫폼의 가시성 점수와 **95% 신뢰구간(CI) 오차 막대**를 Tufte 인라인 SVG 차트로 시각화합니다.
-   - 최고 점수 AI 플랫폼과 최저 점수 AI 플랫폼의 **95% 신뢰구간이 서로 겹치지 않는 통계적 유의 격차**($\text{CI}_{\text{low}}(\max) > \text{CI}_{\text{high}}(\min)$)를 자동 탐지합니다.
-2. **02 // 주간 순위 쇼크 · 모멘텀 감지기 (Weekly Rank Shock & SNR)**
-   - 전주 대비 점수 변동폭($\Delta s$)을 결합 95% CI 노이즈 플로어($\sqrt{\text{hw}_t^2 + \text{hw}_{t-1}^2}$)와 비교합니다.
-   - 통계적으로 유의미한 **`BREAKOUT`(급등)**·**`SHOCK_DROP`(급락)**과 단순 샘플링 오차 범위 내 **`WITHIN_CI_NOISE`**를 구분하며, 6주 추세선 + 95% CI 밴드 차트를 제공합니다.
-3. **03 // 인용 출처 의존성 그래프 (Citation Source Dependency Graph)**
-   - 웹 도메인에서 각 AI 플랫폼으로 이어지는 인용 비중을 이분(Bipartite) SVG 흐름도로 시각화하고, **허핀달-허쉬만 지수(`HHI`)** 기반으로 단일 출처 집중 리스크(`LOW` / `ELEVATED` / `CRITICAL`)를 진단합니다.
-4. **04 // 브랜드 대 카테고리 벤치마크 카드 내보내기 & `⌘K` 명령 팔레트**
-   - 선택 브랜드와 카테고리 중앙값·상위 75%·1위 점수를 4개 플랫폼별로 비교하고 **Markdown 복사**, **`.md` 다운로드**, UTF-8 BOM **`.csv` 다운로드**를 원클릭 제공합니다.
-   - `⌘K`(`Ctrl+K`) 즉시 검색 팔레트, 라이트/다크 듀얼 모드(`ATELIER SILICON`), 전체 운영 상태(`LIVE/DEMO`, `LOADING`, `EMPTY`, `ERROR`), 실시간 **API Connection & Schema Inspector** 드로어를 내장했습니다.
+단순한 순위 대시보드나 브랜드 리포트 대신, 실시간 **GenRank.com API v2** 주간 데이터를 세 가지 소비자 행동 흐름으로 엮었습니다:
 
----
+1. **브랜드 이름 가림 블라인드 2지선다 대결 (`/`, `/c/{category_key}`)**: 두 실존 제품의 브랜드 이름을 가린 채 6개 AI 추천 격차와 95% Wilson 신뢰구간, 최근 11주 추천 추이, AI가 참고한 후기 출처 비중(블로그·커뮤니티 / 영상 / 쇼핑몰)만 보고 직접 고릅니다. 선택 즉시 실제 브랜드와 숨은 플랫폼 편차가 공개됩니다.
+2. **예산·1일 사용 단가 1분 결제 판정 & 7일 충동구매 보류 흐름 (`/vs/{category_key}/{slug_a}/{slug_b}`, `/calendar/cooling-off.ics`)**: 실시간 GenRank 데이터에 사용자가 입력한 예상 결제 금액(원)·사용 기간(하루 사용 단가)·구매 목적(`내돈내산 가성비` / `선물용` / `오래 쓸 물건`)을 결합해 구체적 판정을 내리고, 화면에서 바로 이어서 실행할 수 있습니다:
+   - 다음 주 월요일 GenRank 새 측정 주에 맞춘 **7일 보류 캘린더(`.ics`) 파일 저장**
+   - 브라우저 **7일 보류함 저장** (다음 측정 주에 다시 열면 저장 당시 순위·추천률 대비 최신 변화를 자동 대조)
+   - 가족·친구에게 보내는 **2지선다 투표 공유 링크** (`navigator.share` 및 클립보드 복사)
+   - 네이버 쇼핑 최저가·유튜브 내돈내산 단점 후기 원클릭 교차 확인
+3. **100% 서버 렌더링(SSR) 카테고리·브랜드·질문별 개별 페이지 (`/c/{key}`, `/e/{key}/{slug}`, `/q/{key}/{question_slug}`)**: 첫 HTML 안에 실시간 GenRank 데이터, 페이지별 `<title>`·`<meta name="description">`·동적 `1200×630` PNG `og:image`(`/og/card.png`)·JSON-LD·`/robots.txt`·`/sitemap.xml`·`측정 주` 표기 및 공식 `GenRank.com` 카테고리(`/ko-kr/c/...`, `/ko-kr/w/.../c/...`)·브랜드(`/ko-kr/e/...`)·질문(`/ko-kr/q/...`)·출처(`/ko-kr/sources`) 딥링크를 모두 포함합니다.
 
-## 빠른 실행 (외부 패키지 설치 불필요)
+## 호출하는 GenRank.com API v2 경로
 
-**Python 3.10+** 표준 라이브러리만으로 동작합니다(`pip install` 0개).
+모든 API 호출은 서버 측에서 `Authorization: Bearer <GENRANK_API_KEY>` 환경변수로만 수행하며 브라우저나 저장소에 키를 노출하지 않습니다:
+
+- `GET /api/v2/runs?language=ko&weeks=4` — 최신 완료 측정 주(`week_start`) 확인 및 **새 주 측정이 올라오면 저장된 캐시를 자동 무효화·재조회**
+- `GET /api/v2/categories?language=ko&limit=200` — 실시간 한국어 쇼핑 카테고리 목록
+- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — 최신 및 전주 브랜드 순위
+- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — 6개 AI 모델별 시행·언급 횟수 기반 Wilson 95% 신뢰구간 계산
+- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — 주간 복합 점수 추이 및 노이즈 플로어 대비 SNR 급등·급락 판정
+- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — 인용 도메인 비중 및 후기 채널 생태계 분류
+- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — 실제 소비자가 묻는 구매 질문 목록
+- `GET /api/v2/questions/{slug}/results?language=ko` — 질문별 개별 페이지(`/q/{key}/{slug}`)의 추천 브랜드 조회
+
+## 로컬 실행 및 테스트
+
+외부 파이썬 패키지 의존성 없이 Python 3.10+ 표준 라이브러리만으로 실행됩니다:
 
 ```bash
-cd contests/genrank2027/app
+export GENRANK_API_KEY="발급받은_GenRank_API_v2_키"
 python server.py
+# 브라우저에서 http://127.0.0.1:8787 열기
 ```
 
-브라우저에서 `http://127.0.0.1:8787`에 접속합니다.
-
-### 실시간 `GENRANK_API_KEY` 연동 방법 (공식 GenRank API v2)
-
-1. `https://www.genrank.com/ko-kr/contest`에서 참가 등록(`분당 30 / 일 1,000 / 월 10,000건`, `2027-01-19`까지) 후 `https://www.genrank.com/api-key`에서 `grk_...` 키를 발급받습니다.
-2. 소스 코드에 키를 절대 하드코딩하지 말고 환경 변수로 주입합니다:
-   ```powershell
-   $env:GENRANK_API_KEY = "grk_발급받은_실제_키"
-   python server.py
-   ```
-3. `GENRANK_API_KEY`가 설정되면 백엔드가 공식 GenRank API v2(`GET /categories`, `/categories/{key}/rankings`, `/categories/{key}/matrix` 기반 `mentions`/`trials` 정확 Wilson 95% CI 산출, `/categories/{key}/history`, `/categories/{key}/citations`)를 `Authorization: Bearer`, `language=ko`, `ETag`(`If-None-Match`) 및 `600초` 서버 TTL 캐시로 자동 연동하고 화면 전역에 **`출처: GenRank.com`** 을 명시합니다.
-4. 클라우드 배포용 `Dockerfile`과 `render.yaml`(`PORT` 자동 바인딩 + `GENRANK_API_KEY` 시크릿 환경 변수)이 포함되어 있으며, `14/14` 단위·모의 v2·HTTP E2E 테스트를 통과합니다.
-
-> **데이터 출처 투명성 안내**: `GENRANK_API_KEY`가 미연결된 상태에서는 상단 바·배너·내보내기 리포트 전체에 **`DEMO SNAPSHOT — LIVE API KEY 미연결`** 배지를 명확히 표기하여 예시 데이터와 실시간 API 응답을 혼동하지 않도록 설계했습니다.
-
----
-
-## 정적 호스팅 지원
-
-`static/` 폴더는 Cloudflare Pages, Vercel, GitHub Pages에 정적 파일만으로도 바로 배포할 수 있으며, 백엔드 프록시가 없을 때 자동으로 클라이언트 사이드 스냅샷 미리보기 및 Markdown/CSV 내보내기로 동작합니다.
-
----
-
-## 자동화 테스트 및 검증
+자동화 테스트 실행(통계·블라인드 대결·`.ics` 캘린더·PNG OG·주차 변경 캐시 갱신·SSR/SEO 경로·보안 점검):
 
 ```bash
-cd contests/genrank2027/app
 python -m unittest discover -s tests -v
 ```
 
-95% CI 비중첩 수학 검정, 주간 SNR 쇼크 판정, HHI 인용 집중도, Markdown/CSV 내보내기, 호스트 화이트리스트(`genrank.com` 전용), 로컬 HTTP 서버 E2E 응답, 보안·규정 준수 항목을 일괄 검증합니다.
+## 출처 및 라이선스
+
+- 데이터 출처: **출처: GenRank.com** (https://www.genrank.com)
+- MIT License.

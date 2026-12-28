@@ -1,24 +1,29 @@
-"""GenRank.com API v2 client with exact multi-endpoint live adapter, TTL+ETag cache, and demo fallback.
+"""GenRank.com API v2 client with week-aware persistent cache, ETag revalidation, and question/run adapters.
 
-Aligned 1:1 with the official GenRank.com API v2 specification (/data/api, /api/v2/docs):
+Aligned 1:1 with the official GenRank.com API v2 specification (/api/v2/openapi.json):
+- GET /api/v2/runs?language=ko&weeks=4              (detects newly published measurement weeks)
 - GET /api/v2/categories?language=ko&limit=200
 - GET /api/v2/categories/{key}/rankings?language=ko&limit=25
 - GET /api/v2/categories/{key}/matrix?language=ko&limit=20
 - GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20
 - GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3
+- GET /api/v2/categories/{key}/questions?language=ko&limit=15
+- GET /api/v2/questions/{slug}/results?language=ko
 
-Security & quota notes:
-- API keys are read exclusively from the GENRANK_API_KEY environment variable or
-  an explicit per-request header passed from the Schema Inspector UI.
-- Keys are NEVER hardcoded, logged, or persisted to disk.
-- Server-side TTL caching (default 600s) + ETag / If-None-Match protects contest rate limits.
+Security & caching notes:
+- API keys are read exclusively from the GENRANK_API_KEY environment variable or an explicit
+  per-request header passed from the diagnostics endpoint. Never hardcoded or logged.
+- Responses are stored in memory + disk cache tagged by `week_start`. Whenever /runs reports a
+  newer `week_start`, stale week entries are invalidated immediately and fresh data is fetched.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import tempfile
 import threading
 import time
 import urllib.error
@@ -66,7 +71,7 @@ def _short_label(name: str, model_id: str) -> str:
 
 
 class GenRankClient:
-    """Connects to https://www.genrank.com/api/v2 or serves labeled demo snapshots."""
+    """Connects to https://www.genrank.com/api/v2 with week-aware cache invalidation."""
 
     def __init__(
         self,
@@ -74,6 +79,7 @@ class GenRankClient:
         demo_path: Path | None = None,
         api_key: str | None = None,
         fetcher: Any | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self.config_path = config_path or DEFAULT_CONFIG_PATH
         self.demo_path = demo_path or DEFAULT_DEMO_PATH
@@ -82,6 +88,23 @@ class GenRankClient:
         self._fetcher = fetcher
         self._cache_lock = threading.Lock()
         self._cache: dict[str, dict[str, Any]] = {}
+        self._active_week_by_lang: dict[str, str] = {}
+        self._last_week_check_ts: dict[str, float] = {}
+        self._week_refreshes = 0
+
+        if cache_dir is not None:
+            self.cache_dir = Path(cache_dir)
+        else:
+            env_cache = os.environ.get("GENRANK_CACHE_DIR", "").strip()
+            self.cache_dir = (
+                Path(env_cache)
+                if env_cache
+                else Path(tempfile.gettempdir()) / "genrank_salkkamalkka_cache"
+            )
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            self.cache_dir = None  # type: ignore[assignment]
 
     @staticmethod
     def _load_json(path: Path) -> dict[str, Any]:
@@ -102,6 +125,20 @@ class GenRankClient:
         dataset["meta"]["source_mode"] = "DEMO_SNAPSHOT"
         dataset["meta"]["badge_label"] = "DEMO SNAPSHOT — LIVE API KEY 미연결"
         dataset["meta"]["attribution"] = "출처: GenRank.com"
+        weeks = dataset["meta"].get("week_labels") or []
+        dataset["meta"].setdefault("week_start", weeks[-1] if weeks else "2026-12-27")
+        for cat in dataset.get("categories", []):
+            cat.setdefault(
+                "questions",
+                [
+                    {
+                        "slug": f"{cat.get('id', 'general')}-best-pick",
+                        "text": f"{cat.get('name_ko', '이 분야')}에서 지금 가장 믿고 살 만한 브랜드는?",
+                        "intent": "best",
+                        "topic": cat.get("name_ko", ""),
+                    }
+                ],
+            )
         return dataset
 
     def build_url(
@@ -134,7 +171,7 @@ class GenRankClient:
         alt_header = auth_cfg.get("alt_header", "")
         headers = {
             "Accept": "application/json",
-            "User-Agent": "GenRank-Radar/2.0 (+https://www.genrank.com)",
+            "User-Agent": "SalkkaMalkka-GenRank/2.1 (+https://www.genrank.com)",
         }
         if api_key:
             headers[header_name] = f"{prefix}{api_key}"
@@ -151,9 +188,132 @@ class GenRankClient:
             return "Blocked target host: live probes only allow https://www.genrank.com (or genrank.com / api.genrank.com)."
         return None
 
-    def _fetch_json_cached(self, url: str, api_key: str) -> dict[str, Any]:
-        """Fetch JSON from GenRank v2 with in-memory TTL cache and ETag revalidation."""
-        ttl = float(self.config.get("cache_ttl_seconds", 600))
+    def _disk_cache_path(self, url: str) -> Path | None:
+        if not self.cache_dir:
+            return None
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
+        return self.cache_dir / f"{digest}.json"
+
+    def _read_disk_cache(self, url: str, expected_week: str | None) -> dict[str, Any] | None:
+        path = self._disk_cache_path(url)
+        if not path or not path.is_file():
+            return None
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            if expected_week and stored.get("week_start") and stored.get("week_start") != expected_week:
+                return None
+            return stored
+        except Exception:
+            return None
+
+    def _write_disk_cache(self, url: str, data: dict[str, Any], etag: str | None, week_start: str | None) -> None:
+        path = self._disk_cache_path(url)
+        if not path:
+            return
+        try:
+            payload = {
+                "url": url,
+                "saved_at": time.time(),
+                "etag": etag,
+                "week_start": week_start or self._extract_week_from_payload(data),
+                "data": data,
+            }
+            tmp_path = path.with_suffix(".tmp")
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp_path.replace(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _extract_week_from_payload(data: Any) -> str:
+        if not isinstance(data, dict):
+            return ""
+        meta = data.get("meta")
+        if isinstance(meta, dict) and meta.get("week_start"):
+            return str(meta["week_start"])
+        if data.get("week_start"):
+            return str(data["week_start"])
+        weeks = data.get("weeks")
+        if isinstance(weeks, list) and weeks:
+            last = weeks[-1]
+            if isinstance(last, dict) and last.get("week_start"):
+                return str(last["week_start"])
+        runs = data.get("runs")
+        if isinstance(runs, list) and runs:
+            for r in runs:
+                if isinstance(r, dict) and r.get("week_start"):
+                    return str(r["week_start"])
+        return ""
+
+    def invalidate_for_new_week(self, language: str, new_week_start: str) -> None:
+        """Purge cached category/question payloads whenever GenRank publishes a new measurement week."""
+        with self._cache_lock:
+            stale_keys = [k for k in self._cache if "/runs" not in k]
+            for k in stale_keys:
+                self._cache.pop(k, None)
+            self._active_week_by_lang[language] = new_week_start
+            self._week_refreshes += 1
+
+        if self.cache_dir and self.cache_dir.is_dir():
+            for fp in self.cache_dir.glob("*.json"):
+                try:
+                    fp.unlink()
+                except OSError:
+                    pass
+
+    def sync_latest_week(self, api_key: str, language: str = "ko", force: bool = False) -> tuple[str, bool]:
+        """Check GET /api/v2/runs to detect newly published GenRank measurement weeks.
+
+        Returns (latest_week_start, was_invalidated).
+        """
+        interval = float(self.config.get("week_check_interval_seconds", 300))
+        now = time.monotonic()
+        with self._cache_lock:
+            last_ts = self._last_week_check_ts.get(language, 0.0)
+            known_week = self._active_week_by_lang.get(language, "")
+            if not force and known_week and (now - last_ts) < interval:
+                return known_week, False
+
+        runs_url = self.build_url("runs", query={"language": language, "weeks": 4})
+        latest_week = known_week
+        try:
+            runs_resp = self._fetch_json_cached(runs_url, api_key, ttl_override=0.0, bypass_week_tag=True)
+            latest_week = self._extract_week_from_payload(runs_resp)
+            if not latest_week and isinstance(runs_resp.get("runs"), list):
+                completed = [
+                    str(r.get("week_start"))
+                    for r in runs_resp["runs"]
+                    if isinstance(r, dict) and r.get("week_start")
+                ]
+                if completed:
+                    latest_week = sorted(completed)[-1]
+        except Exception:
+            latest_week = known_week
+
+        was_invalidated = False
+        with self._cache_lock:
+            self._last_week_check_ts[language] = time.monotonic()
+            prev_week = self._active_week_by_lang.get(language, "")
+            if latest_week:
+                if prev_week and latest_week != prev_week:
+                    was_invalidated = True
+                else:
+                    self._active_week_by_lang[language] = latest_week
+
+        if was_invalidated and latest_week:
+            self.invalidate_for_new_week(language, latest_week)
+        return latest_week, was_invalidated
+
+    def _fetch_json_cached(
+        self,
+        url: str,
+        api_key: str,
+        ttl_override: float | None = None,
+        expected_week: str | None = None,
+        bypass_week_tag: bool = False,
+    ) -> dict[str, Any]:
+        """Fetch JSON from GenRank v2 with week-tagged memory+disk cache and ETag revalidation."""
+        ttl = float(ttl_override if ttl_override is not None else self.config.get("cache_ttl_seconds", 600))
         now = time.monotonic()
         cached_etag: str | None = None
         cached_data: dict[str, Any] | None = None
@@ -161,15 +321,36 @@ class GenRankClient:
         with self._cache_lock:
             entry = self._cache.get(url)
             if entry is not None:
-                if now - entry["ts"] < ttl:
+                week_ok = bypass_week_tag or not expected_week or not entry.get("week_start") or entry.get("week_start") == expected_week
+                if week_ok and (now - entry["ts"] < ttl):
                     return entry["data"]
-                cached_etag = entry.get("etag")
-                cached_data = entry.get("data")
+                if week_ok:
+                    cached_etag = entry.get("etag")
+                    cached_data = entry.get("data")
+
+        if cached_data is None and not bypass_week_tag:
+            disk_entry = self._read_disk_cache(url, expected_week)
+            if disk_entry and isinstance(disk_entry.get("data"), dict):
+                age = time.time() - float(disk_entry.get("saved_at") or 0.0)
+                if age < ttl:
+                    with self._cache_lock:
+                        self._cache[url] = {
+                            "ts": now,
+                            "etag": disk_entry.get("etag"),
+                            "week_start": disk_entry.get("week_start", ""),
+                            "data": disk_entry["data"],
+                        }
+                    return disk_entry["data"]
+                cached_etag = disk_entry.get("etag")
+                cached_data = disk_entry["data"]
 
         if self._fetcher is not None:
             payload = self._fetcher(url, self._build_headers(api_key, cached_etag))
+            wk = expected_week or self._extract_week_from_payload(payload)
             with self._cache_lock:
-                self._cache[url] = {"ts": now, "etag": None, "data": payload}
+                self._cache[url] = {"ts": now, "etag": None, "week_start": wk, "data": payload}
+            if not bypass_week_tag:
+                self._write_disk_cache(url, payload, None, wk)
             return payload
 
         err = self._validate_target_url(url)
@@ -184,13 +365,21 @@ class GenRankClient:
                     raw_body = resp.read().decode("utf-8", errors="replace")
                     data = json.loads(raw_body)
                     etag = resp.headers.get("ETag")
+                    wk = expected_week or self._extract_week_from_payload(data)
                     with self._cache_lock:
-                        self._cache[url] = {"ts": time.monotonic(), "etag": etag, "data": data}
+                        self._cache[url] = {"ts": time.monotonic(), "etag": etag, "week_start": wk, "data": data}
+                    if not bypass_week_tag:
+                        self._write_disk_cache(url, data, etag, wk)
                     return data
             except urllib.error.HTTPError as exc:
                 if exc.code == 304 and cached_data is not None:
                     with self._cache_lock:
-                        self._cache[url]["ts"] = time.monotonic()
+                        self._cache[url] = {
+                            "ts": time.monotonic(),
+                            "etag": cached_etag,
+                            "week_start": expected_week or "",
+                            "data": cached_data,
+                        }
                     return cached_data
                 if exc.code == 503 and attempt == 0:
                     time.sleep(0.8)
@@ -240,7 +429,7 @@ class GenRankClient:
                 "url": url,
                 "status_code": 0,
                 "latency_ms": 0.0,
-                "error": "No GENRANK_API_KEY configured. Register at https://www.genrank.com/ko-kr/contest and supply your key via environment variable or Schema Inspector.",
+                "error": "No GENRANK_API_KEY configured. Register at https://www.genrank.com/ko-kr/contest and supply your key via environment variable.",
                 "top_level_keys": [],
                 "auth_configured": False,
             }
@@ -308,9 +497,10 @@ class GenRankClient:
         matrix_resp: dict[str, Any],
         history_resp: dict[str, Any],
         citations_resp: dict[str, Any],
+        questions_resp: dict[str, Any] | None = None,
         language: str = "ko",
     ) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
-        """Convert official GenRank API v2 category responses into Radar's canonical structure."""
+        """Convert official GenRank API v2 category responses into canonical structure."""
         surfaces_raw = matrix_resp.get("surfaces", [])
         platforms: list[dict[str, str]] = []
         for s in surfaces_raw:
@@ -323,21 +513,18 @@ class GenRankClient:
         if not platforms:
             platforms = self.get_demo_dataset()["meta"]["platforms"]
 
-        # Map rankings by entity id
         rank_by_id: dict[str, dict[str, Any]] = {}
         for r in rankings_resp.get("rankings", []):
             eid = str(r.get("id", r.get("slug", "")))
             if eid:
                 rank_by_id[eid] = r
 
-        # Map matrix rows by entity id
         matrix_by_id: dict[str, dict[str, Any]] = {}
         for row in matrix_resp.get("rows", []):
             eid = str(row.get("id", row.get("slug", "")))
             if eid:
                 matrix_by_id[eid] = row
 
-        # Map history points by entity id
         weeks_raw = [str(w.get("week_start", "")) for w in history_resp.get("weeks", []) if w.get("week_start")]
         hist_by_id: dict[str, list[dict[str, Any]]] = {}
         for pt in history_resp.get("points", []):
@@ -357,7 +544,6 @@ class GenRankClient:
         for pts in hist_by_id.values():
             pts.sort(key=lambda x: x["week"])
 
-        # Build category citation table from /citations
         domains_raw = citations_resp.get("domains", [])
         total_domain_resp = sum(int(d.get("responses") or 0) for d in domains_raw) or 1
         citations_list: list[dict[str, Any]] = []
@@ -382,13 +568,8 @@ class GenRankClient:
                 }
             )
 
-        # Normalize top domain shares for brand fallback citation display
-        top_cat_cits = [
-            {"domain": c["domain"], "share_pct": c["share_pct"]}
-            for c in citations_list[:4]
-        ]
+        top_cat_cits = [{"domain": c["domain"], "share_pct": c["share_pct"]} for c in citations_list[:4]]
 
-        # Build brand entries (prefer matrix rows so every brand has real Wilson 95% CIs)
         ordered_ids: list[str] = []
         for row in matrix_resp.get("rows", []):
             eid = str(row.get("id", row.get("slug", "")))
@@ -399,7 +580,6 @@ class GenRankClient:
             if eid and eid not in ordered_ids:
                 ordered_ids.append(eid)
 
-        # Precompute per-model rank across matrix rows
         per_model_scores: dict[str, list[tuple[str, float]]] = {}
         for eid in ordered_ids:
             row = matrix_by_id.get(eid, {})
@@ -449,11 +629,7 @@ class GenRankClient:
                 for ps in platform_scores.values()
                 if ps["score"] > 0
             ]
-            avg_rel_half = (
-                max(0.06, min(0.25, sum(rel_halves) / len(rel_halves)))
-                if rel_halves
-                else 0.12
-            )
+            avg_rel_half = max(0.06, min(0.25, sum(rel_halves) / len(rel_halves))) if rel_halves else 0.12
             weekly = hist_by_id.get(eid, [])
             if weekly:
                 max_wk_score = max(float(pt.get("score") or 0.0) for pt in weekly)
@@ -484,6 +660,20 @@ class GenRankClient:
                 }
             )
 
+        questions_clean: list[dict[str, Any]] = []
+        if isinstance(questions_resp, dict):
+            for q in questions_resp.get("questions", [])[:15]:
+                if isinstance(q, dict) and q.get("slug") and q.get("text"):
+                    if q.get("status", "active") != "retired":
+                        questions_clean.append(
+                            {
+                                "slug": str(q["slug"]),
+                                "text": str(q["text"]),
+                                "intent": str(q.get("intent") or "best"),
+                                "topic": str(q.get("topic") or ""),
+                            }
+                        )
+
         cat_key = str(category_meta.get("key") or category_meta.get("id") or "category")
         cat_obj = {
             "id": cat_key,
@@ -493,11 +683,29 @@ class GenRankClient:
             "prompt_count": int(category_meta.get("questions") or 0),
             "brands": brands,
             "citations": citations_list,
+            "questions": questions_clean,
         }
         return cat_obj, platforms, weeks_raw
 
+    def load_question_results(
+        self,
+        question_slug: str,
+        override_key: str | None = None,
+        language: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch live per-question results from GET /api/v2/questions/{slug}/results."""
+        api_key = self.resolve_api_key(override_key)
+        if not api_key:
+            return None
+        lang = language or self.config.get("default_language", "ko")
+        latest_week, _ = self.sync_latest_week(api_key, language=lang)
+        url = self.build_url("question_results", path_params={"slug": question_slug}, query={"language": lang})
+        try:
+            return self._fetch_json_cached(url, api_key, expected_week=latest_week or None)
+        except Exception:
+            return None
+
     def normalize_live_payload(self, raw_payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Adapt a pre-normalized GenRank JSON payload into Radar's canonical schema."""
         fmap = self.config.get("field_mapping", {})
         cats_key = fmap.get("categories_key", "categories")
         raw_categories = raw_payload.get(cats_key)
@@ -521,6 +729,7 @@ class GenRankClient:
                     "prompt_count": int(cat.get("prompt_count", cat.get("questions", 0))),
                     "brands": brands,
                     "citations": cat.get(fmap.get("citations_key", "citations"), []),
+                    "questions": cat.get("questions", []),
                 }
             )
 
@@ -544,10 +753,12 @@ class GenRankClient:
         category_id: str | None = None,
         language: str | None = None,
     ) -> dict[str, Any]:
-        """Fetch live category index and full telemetry for the active category from GenRank v2."""
+        """Fetch live category index + active category telemetry & questions with week-aware cache."""
         lang = language or self.config.get("default_language", "ko")
+        latest_week, week_refreshed = self.sync_latest_week(api_key, language=lang)
+
         cats_url = self.build_url("categories", query={"language": lang, "limit": 200})
-        cats_resp = self._fetch_json_cached(cats_url, api_key)
+        cats_resp = self._fetch_json_cached(cats_url, api_key, expected_week=latest_week or None)
         raw_cats = [
             c for c in cats_resp.get("categories", [])
             if isinstance(c, dict) and c.get("key") and int(c.get("brands") or 0) > 0
@@ -555,17 +766,10 @@ class GenRankClient:
         if not raw_cats:
             raise ValueError("Live /api/v2/categories returned no populated categories.")
 
-        # Top-level umbrella roots (level=1, parent_key=None) return empty /matrix cells;
-        # filter to child categories (parent_key present or level >= 2) so the landing view
-        # always opens with populated 6-model Cross-LLM Wilson 95% CI divergence data.
-        sub_cats = [
-            c for c in raw_cats
-            if c.get("parent_key") or int(c.get("level") or 0) >= 2
-        ]
+        sub_cats = [c for c in raw_cats if c.get("parent_key") or int(c.get("level") or 0) >= 2]
         if sub_cats:
             raw_cats = sub_cats
 
-        # Prefer categories with rich questions/brands
         raw_cats.sort(key=lambda c: (int(c.get("questions") or 0), int(c.get("brands") or 0)), reverse=True)
         raw_cats = raw_cats[:60]
 
@@ -576,6 +780,13 @@ class GenRankClient:
                     active_meta = c
                     break
         if active_meta is None:
+            # Prefer shopping-friendly fashion or beauty categories by default for immediate consumer clarity
+            for pref in ("products-fashion", "products-beauty"):
+                found = next((c for c in raw_cats if str(c.get("key")) == pref), None)
+                if found is not None:
+                    active_meta = found
+                    break
+        if active_meta is None:
             active_meta = raw_cats[0]
 
         active_key = str(active_meta["key"])
@@ -583,14 +794,32 @@ class GenRankClient:
         matrix_url = self.build_url("matrix", path_params={"key": active_key}, query={"language": lang, "limit": 20})
         history_url = self.build_url("history", path_params={"key": active_key}, query={"language": lang, "weeks": 12, "top": 20})
         citations_url = self.build_url("citations", path_params={"key": active_key}, query={"language": lang, "limit": 25, "urls": 3})
+        questions_url = self.build_url("questions", path_params={"key": active_key}, query={"language": lang, "limit": 15})
 
-        rankings_resp = self._fetch_json_cached(rankings_url, api_key)
-        matrix_resp = self._fetch_json_cached(matrix_url, api_key)
-        history_resp = self._fetch_json_cached(history_url, api_key)
-        citations_resp = self._fetch_json_cached(citations_url, api_key)
+        rankings_resp = self._fetch_json_cached(rankings_url, api_key, expected_week=latest_week or None)
+        matrix_resp = self._fetch_json_cached(matrix_url, api_key, expected_week=latest_week or None)
+        history_resp = self._fetch_json_cached(history_url, api_key, expected_week=latest_week or None)
+        citations_resp = self._fetch_json_cached(citations_url, api_key, expected_week=latest_week or None)
+        try:
+            questions_resp = self._fetch_json_cached(questions_url, api_key, expected_week=latest_week or None)
+        except Exception:
+            questions_resp = None
 
         active_cat, platforms, weeks_raw = self.adapt_v2_category(
-            active_meta, rankings_resp, matrix_resp, history_resp, citations_resp, language=lang
+            active_meta,
+            rankings_resp,
+            matrix_resp,
+            history_resp,
+            citations_resp,
+            questions_resp=questions_resp,
+            language=lang,
+        )
+
+        eff_week = (
+            latest_week
+            or self._extract_week_from_payload(rankings_resp)
+            or self._extract_week_from_payload(matrix_resp)
+            or (weeks_raw[-1] if weeks_raw else "")
         )
 
         cat_list: list[dict[str, Any]] = []
@@ -609,6 +838,7 @@ class GenRankClient:
                         "brand_count_hint": int(c.get("brands") or 0),
                         "brands": [],
                         "citations": [],
+                        "questions": [],
                     }
                 )
 
@@ -619,7 +849,9 @@ class GenRankClient:
                 "source_mode": "LIVE_API",
                 "badge_label": "LIVE GENRANK API v2 · 출처: GenRank.com",
                 "attribution": "출처: GenRank.com",
-                "disclaimer": "Live weekly telemetry retrieved from https://www.genrank.com/api/v2 with exact Wilson 95% CIs (출처: GenRank.com).",
+                "disclaimer": "Live weekly data retrieved directly from https://www.genrank.com/api/v2 (출처: GenRank.com).",
+                "week_start": eff_week or (demo_meta.get("week_labels") or ["2026-12-27"])[-1],
+                "week_refreshed": week_refreshed,
                 "week_labels": weeks_raw or demo_meta["week_labels"],
                 "platforms": platforms,
             },
@@ -642,14 +874,19 @@ class GenRankClient:
             "endpoints": self.config.get("endpoints", {}),
             "mode": "DEMO_SNAPSHOT",
             "live_error": None,
+            "week_refreshes": self._week_refreshes,
         }
 
         if use_live:
             try:
                 live_ds = self.load_live_dataset(api_key, category_id=category_id, language=language)
                 diag["mode"] = "LIVE_API"
+                diag["week_start"] = live_ds["meta"].get("week_start", "")
+                diag["week_refreshes"] = self._week_refreshes
                 return live_ds, diag
             except Exception as exc:
                 diag["live_error"] = str(exc)
 
-        return self.get_demo_dataset(), diag
+        demo_ds = self.get_demo_dataset()
+        diag["week_start"] = demo_ds["meta"].get("week_start", "")
+        return demo_ds, diag

@@ -1,64 +1,54 @@
-# GenRank Radar — Cross-LLM Visibility Divergence & Citation Telemetry
+# Salkka-Malkka (살까 말까) — Pre-Checkout Blind Decision Tool on GenRank.com API v2
 
-**Languages**: **English** | [한국어](README.ko.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**GenRank Radar** is a zero-dependency telemetry web application built specifically for the **GenRank.com 2027 Development Contest**. Every core module depends strictly on GenRank.com's weekly multi-LLM measurement architecture — cross-platform visibility scores (`ChatGPT`, `Claude`, `Gemini`, `Naver AI Briefing`), 95% confidence intervals, week-over-week rank series, and citation source attribution — so the application derives its analytical value directly from GenRank.com data.
+**Live Deployment**: https://genrank-radar.onrender.com  
+**Data Attribution**: `출처: GenRank.com` (official weekly live API v2)
 
----
+## What It Is
 
-## Core Implemented Features
+**Salkka-Malkka (`살까 말까 — 결제 직전 블라인드 판독기`)** is built for a concrete everyday moment: **right before clicking Pay at an online store tonight**, when a shopper wonders whether glowing reviews are sponsored hype or backed by consistent evidence.
 
-1. **01 // Cross-LLM Visibility Divergence Matrix**
-   - Plots visibility scores and exact **95% confidence-interval whiskers** across all 4 AI platforms in a Tufte inline SVG dot-whisker chart.
-   - Flags brands whose highest-ranked and lowest-ranked AI platforms have **statistically non-overlapping 95% confidence intervals** ($\text{CI}_{\text{low}}(\max) > \text{CI}_{\text{high}}(\min)$).
-2. **02 // Weekly Rank Shock & Momentum Detector (SNR)**
-   - Compares each brand's Week-over-Week score change ($\Delta s$) against the combined 95% CI noise floor ($\sqrt{\text{hw}_t^2 + \text{hw}_{t-1}^2}$).
-   - Separates statistically significant **`BREAKOUT`** and **`SHOCK_DROP`** events from **`WITHIN_CI_NOISE`** weekly sampling variance, accompanied by a 6-week CI-band trajectory chart.
-3. **03 // Citation Source Dependency Graph**
-   - Renders a bipartite SVG attribution flow graph from web domains to AI platforms and computes each category's and brand's **Herfindahl-Hirschman Index (`HHI`)** to surface single-source dependency risk (`LOW` / `ELEVATED` / `CRITICAL`).
-4. **04 // Brand vs Category Benchmark Card Exporter & `⌘K` Command Palette**
-   - Compares any brand against category median, P75, and leader across all 4 LLMs with one-click **Copy Markdown**, **Download `.md`**, and UTF-8 BOM **Download `.csv`**.
-   - Includes a keyboard-first `⌘K` (`Ctrl+K`) command palette, dual-polarity Light/Dark UI (`ATELIER SILICON`), full operational states (`LIVE/DEMO`, `LOADING`, `EMPTY`, `ERROR`), and a live **API Connection & Schema Inspector** drawer.
+Instead of a passive ranking table or B2B dashboard, it turns live **GenRank.com API v2** weekly telemetry into three interactive consumer workflows:
 
----
+1. **Brand-Hidden Blind 2-Choice Challenge (`/`, `/c/{category_key}`)**: Compares two real products with their brand names hidden—showing only cross-AI recommendation spreads with 95% Wilson confidence intervals, 11-week trajectory momentum, and citation ecosystem mix (blogs/communities vs. video reviews vs. shopping malls). Picking a card immediately reveals the hidden brand, any surprising platform skew, and direct shopping/review verification links.
+2. **1-Minute Pre-Checkout Verdict & 7-Day Cooling-Off Workflow (`/vs/{category_key}/{slug_a}/{slug_b}`, `/calendar/cooling-off.ics`)**: Combines live GenRank data with the shopper's actual price (KRW), usage horizon (daily cost-per-use), and purchase goal (`value`, `gift`, `longterm`). From the result, the user can immediately:
+   - Download a standard RFC 5545 **7-day cooling-off calendar reminder (`.ics`)** synced to next Monday's GenRank weekly release.
+   - Save the pair into the local **7-Day Hold Basket**, which automatically compares rank and recommendation deltas when reopened in the next measurement week.
+   - Share a dedicated 2-choice friend/partner voting URL via Web Share API (`navigator.share`) or clipboard.
+   - Cross-check Naver Shopping lowest prices and YouTube un-sponsored downside reviews in one click.
+3. **100% Server-Side Rendered (SSR) Category, Brand & Question Pages (`/c/{key}`, `/e/{key}/{slug}`, `/q/{key}/{question_slug}`)**: Every page renders full live GenRank data in the initial HTML with per-page `<title>`, `<meta name="description">`, pure-stdlib `1200×630` PNG `og:image` (`/og/card.png`), JSON-LD, `/robots.txt`, `/sitemap.xml`, explicit measurement week (`측정 주`), and direct deep links to official `GenRank.com` category (`/ko-kr/c/...`, `/ko-kr/w/.../c/...`), brand (`/ko-kr/e/...`), question (`/ko-kr/q/...`), and source (`/ko-kr/sources`) pages.
 
-## Quick Start (Zero External Dependencies)
+## GenRank.com API v2 Endpoints Used
 
-Requires **Python 3.10+** (standard library only — zero `pip install` needed).
+All upstream calls run strictly server-side with `Authorization: Bearer <GENRANK_API_KEY>` (never exposed to client browsers or committed to source):
+
+- `GET /api/v2/runs?language=ko&weeks=4` — Checks the latest completed measurement `week_start`; whenever a new weekly run appears, cached category and question entries are automatically invalidated and refreshed.
+- `GET /api/v2/categories?language=ko&limit=200` — Live Korean shopping categories (filtering out empty top-level umbrella nodes).
+- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — Current & previous weekly brand ranks.
+- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — Per-AI-model trials & mentions used to compute exact Wilson 95% confidence intervals.
+- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — Weekly composite score trajectories for noise-floor SNR shock detection.
+- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — Cited web domain shares and citation ecosystem classification.
+- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — Real consumer shopping questions linking to `genrank.com/ko-kr/q/{slug}`.
+- `GET /api/v2/questions/{slug}/results?language=ko` — Per-question recommended entities on individual `/q/{key}/{slug}` pages.
+
+## Run Locally & Run Tests
+
+Zero third-party Python dependencies (Python 3.10+ standard library only):
 
 ```bash
-cd contests/genrank2027/app
+export GENRANK_API_KEY="your_genrank_api_v2_key"
 python server.py
+# Open http://127.0.0.1:8787
 ```
 
-Open `http://127.0.0.1:8787` in your browser.
-
-### Connecting a Live `GENRANK_API_KEY` (Official GenRank API v2)
-
-1. Register for the contest at `https://www.genrank.com/ko-kr/contest` (`30 req/min`, `1,000 req/day`, `10,000 req/month` through `2027-01-19`) and issue a `grk_...` key at `https://www.genrank.com/api-key`.
-2. Export your API key via environment variable (never hardcode keys in source files):
-   ```powershell
-   $env:GENRANK_API_KEY = "grk_your_live_key"
-   python server.py
-   ```
-3. When `GENRANK_API_KEY` is set, the backend automatically calls GenRank API v2 (`GET /categories`, `/categories/{key}/rankings`, `/categories/{key}/matrix` for exact Wilson 95% CIs from `mentions`/`trials`, `/categories/{key}/history`, and `/categories/{key}/citations`) with `Authorization: Bearer`, `language=ko`, `ETag` (`If-None-Match`), and a `600s` server-side TTL cache, displaying `출처: GenRank.com` across the UI.
-4. Cloud deployment is pre-packaged via `Dockerfile` and `render.yaml` (`PORT` env binding + `GENRANK_API_KEY` secret env var, verified with `14/14` automated unit, mock-v2, and HTTP E2E tests).
-
-> **Transparency Notice**: When `GENRANK_API_KEY` is not set, GenRank Radar explicitly displays **`DEMO SNAPSHOT — LIVE API KEY 미연결`** across the top bar, provenance banner, and all exported reports so offline preview data is never mistaken for live API output.
-
----
-
-## Static Hosting Support
-
-`static/` can also be deployed directly to Cloudflare Pages, Vercel, or GitHub Pages. When no Python backend proxy is detected, the UI transparently switches to offline snapshot preview mode with client-side Markdown/CSV export.
-
----
-
-## Verification & Automated Tests
+Run the full automated test suite (analytics, blind-buy engine, `.ics` calendar, PNG OG generator, week-change cache invalidation, SSR/SEO routes, and secret-leak checks):
 
 ```bash
-cd contests/genrank2027/app
 python -m unittest discover -s tests -v
 ```
 
-Tests verify CI non-overlap math, WoW SNR shock classification, HHI citation risk, Markdown/CSV exporters, SSRF host allowlisting (`genrank.com` only), live HTTP server E2E endpoints, and security/compliance hygiene.
+## License & Attribution
+
+- Data source: **출처: GenRank.com** (https://www.genrank.com)
+- Open-source MIT License.
