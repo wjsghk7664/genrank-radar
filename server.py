@@ -13,6 +13,7 @@ Optional environment variables:
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import mimetypes
@@ -157,6 +158,13 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         return hh, mm, hhmm, exam_date, is_explicit
 
     @staticmethod
+    def _parse_prep_profile(params: dict[str, list[str]]) -> str:
+        raw = (params.get("prep", ["basic"])[0] or "basic").strip().lower()
+        if raw not in ("basic", "colon", "meds"):
+            raise ValueError(f"지원하지 않는 검진 유형(prep)입니다: {raw}")
+        return raw
+
+    @staticmethod
     def _http_status_for_diag(diag: dict[str, Any]) -> int:
         state = str(diag.get("state") or "")
         if state == "not_found":
@@ -216,7 +224,12 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         )
         if not raw_map:
             return None, diag
-        nw = audit_nationwide_regions(raw_map, exam_hour=exam_hour, exam_minute=exam_minute)
+        nw = audit_nationwide_regions(
+            raw_map,
+            exam_hour=exam_hour,
+            exam_minute=exam_minute,
+            target_week=str(diag.get("expected_week") or ""),
+        )
         return nw, diag
 
     def do_GET(self) -> None:  # noqa: N802
@@ -254,9 +267,6 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     _add_u(f"{base_url}{m_row['local_url']}")
                 for cu in nw_audit.get("unique_center_urls", []):
                     _add_u(f"{base_url}{cu['local_url']}")
-            # Include live cached center detail URLs across all fetched regions
-            for c_path in self.server.client.list_cached_center_urls():
-                _add_u(f"{base_url}{c_path}")
             if audit:
                 for c in audit.get("centers", [])[:12]:
                     _add_u(f"{base_url}{c['local_url']}")
@@ -282,9 +292,14 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     lvl = 64.0
             except ValueError:
                 lvl = 64.0
+            raw_head = params.get("headline", [""])[0]
+            raw_center = params.get("center", [""])[0]
+            if not raw_head and raw_center:
+                c_hash = hashlib.sha256(raw_center.encode("utf-8")).hexdigest()[:6].upper()
+                raw_head = f"CENTER {c_hash}"
             png = render_glass_og_png(
                 region_code=params.get("region", ["SEOUL-GANGNAM"])[0],
-                headline=params.get("headline", ["THE LAST SIP"])[0],
+                headline=raw_head or "THE LAST SIP",
                 gap_line=params.get("gap", ["WATER CUTOFF CHECK"])[0],
                 week_label=params.get("week", ["WEEK LIVE"])[0],
                 water_level_pct=lvl,
@@ -298,6 +313,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             center_slug = params.get("center", [""])[0]
             try:
                 hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+                prep_profile = self._parse_prep_profile(params)
             except ValueError as exc:
                 self._send_bytes(
                     str(exc).encode("utf-8"),
@@ -352,7 +368,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     )
                     return
 
-            tm = center.get("timing") if center.get("has_numeric_cutoff") else None
+            tm = center.get("timing") if (center.get("has_numeric_cutoff") and prep_profile != "colon") else None
             include_stages = params.get("stages", ["0"])[0].strip().lower() in ("1", "true", "yes")
             ics_text = build_last_sip_ics(
                 center_name=center["name"],
@@ -362,10 +378,11 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 exam_minute=mm,
                 dinner_axis_min=tm["dinner_axis_min"] if tm else None,
                 water_axis_min=tm["water_axis_min"] if tm else None,
-                official_url=center["official_url"] if center.get("official_url") else genrank_regional_question_url(region_slug),
+                official_url=center["official_url"] if center.get("official_url") else "",
                 genrank_url=center["genrank_url"],
                 week_start=audit.get("week_start", ""),
                 include_prep_stages=include_stages,
+                prep_profile=prep_profile,
             )
             self._send_bytes(
                 ics_text.encode("utf-8"),
@@ -717,6 +734,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             center_slug = params.get("center", [""])[0]
             try:
                 hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+                prep_profile = self._parse_prep_profile(params)
             except ValueError as exc:
                 self._send_html(
                     render_error_page(
@@ -745,7 +763,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 self._send_html(html_out, status=st if st != HTTPStatus.OK else HTTPStatus.NOT_FOUND, cache_control="private, no-store")
                 return
             html_out = render_personal_share_card(
-                base_url=base_url, audit=audit, diag=diag, center_slug=center_slug
+                base_url=base_url, audit=audit, diag=diag, center_slug=center_slug, prep_profile=prep_profile
             )
             if html_out is None:
                 self._send_html(

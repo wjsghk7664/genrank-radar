@@ -18,9 +18,11 @@ Verified with real headless Google Chrome across `320×568`, `360×740`, `390×8
 | :---: | :---: | :---: |
 | ![Mobile Home 360x740](docs/screenshots/mobile-360x740-home.png) | ![Mobile Glass 360x740](docs/screenshots/mobile-360x740-glass.png) | ![Mobile Return Pass 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
 
-| Desktop Nightstand Workspace (`1440×900`) | Desktop Nationwide 16-Region Audit (`1440×900`) |
+| Desktop Nightstand Workspace (`1440×900`, Offline Demo) | Desktop `/nationwide` Audit Layout (`1440×900`, Offline Demo) |
 | :---: | :---: |
 | ![Desktop Home 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![Desktop Nationwide 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
+
+> *Note: Local repository screenshots above were captured in offline Gangnam demo mode (`GENRANK_API_KEY` unset, showing the honest offline demo banner); live production at https://genrank-radar.onrender.com aggregates all 16 Korean regions live.*
 
 ---
 
@@ -47,12 +49,12 @@ Auditing **all 16 Korean regions × 6 AI models (`96` live eligible responses, w
 
 1. **AI-Model Water Split & Live Response X-Ray (`/` · `/r/{region}` · `/m/{model_slug}`)**: Tap the AI you asked yesterday (`GPT-6 Luna`, `Claude Haiku 5.5`, `Gemini 3.5 Flash-Lite`, `Google AI Overviews`, `Naver AI Briefing`, `Naver AI Tab`). The water level inside the nightstand glass physically rises or plunges to that AI's #1 hospital cutoff, while the **Response X-Ray** exposes the exact missing flags (`water cutoff omitted`, `medication warning omitted`) beside the verbatim GenRank excerpt.
 2. **Tactile Nightstand Water Glass (Tilt, Sip, Scrub & Opt-In Droplet Audio)**:
-   - **Natural Gravity Liquid Physics**: Water rests at the bottom of the glass with a living curved SVG meniscus (`#glass-wave-path`), graduated `+2h / +4h / +6h` wall ticks, and an amber cutoff threshold line.
+   - **Natural Gravity Liquid Physics**: Water rests at the bottom of the glass on a unified bottom-up time axis (`18:00` → exam time) with a living curved SVG meniscus (`#glass-wave-path`) and an amber cutoff threshold line aligned 1:1 with drag coordinates.
    - **Interactive `25 mL` Sip Simulator**: Tap `한 모금 마셔보기 (-25mL)` to physically drink down the remaining allowance sip by sip with subtle ripple and optional zero-asset Web Audio API droplet feedback (muted by default).
    - **Phone Tilt & Pointer Slosh**: Opt-in `DeviceOrientationEvent` tilt on phones (or horizontal pointer drag on desktop) sloshes the water surface realistically; vertical drag / accessible range slider scrubs from `18:00` through cutoff to exam time with haptic vibration (`navigator.vibrate`) at the cutoff boundary. Fully respects `prefers-reduced-motion`.
 3. **Nationwide 16-Region × 6-AI-Model Audit & Tufte Hairline Matrix (`/nationwide` · `/api/nationwide` · `/m/{model_slug}` · `/q/{slug}` · `/evidence/{region}`)**: Concurrently aggregates all 16 regions from live GenRank API v2, counting only explicit `status == "ok"` responses with non-empty text across 4 buckets (`water_specific`, `fasting_specific`, `generic`, `none`), displaying every matched evidence sentence on both desktop and mobile (`<details class="mobile-excerpt">`) with direct links to `GenRank.com`.
 4. **D-7 → D-3 → D-1 → D-Day 4-Stage Return Pass & Multi-Stage `.ics` (`/calendar/last-sip.ics?stages=1` · `/card`)**: Gives patients a concrete reason to return across the full prep week — **D-7** physician check for blood thinners, **D-3** low-residue colonoscopy diet switch, **D-1** last-sip countdown, and **D-Day** morning BP/diabetes medication boundary — with weekly GenRank data drift detection (`savedWeekStart`), appointment-scoped local checklists, RFC 5545 UTC `Z` `<=75`-octet UTF-8 `.ics` calendars, and `noindex` / `private, no-store` family share cards (returning HTTP `404` if a shared hospital is missing rather than silently swapping another hospital).
-5. **Resilience, Security & Complete SEO Architecture**: Monotonic serialized week-change cache with schema validation before cache replacement, atomic temp-file writes, strict CSP header, explicit fault banners & HTTP status codes (`200`, `400`, `404`, `503`), and 100% unique `<title>`, `<meta name="description">`, canonical URL, JSON-LD, and dynamically rendered `/og/glass.png` across every indexable route (verified in [`docs/url-check.json`](docs/url-check.json)).
+5. **Resilience, Security & Complete SEO Architecture**: Monotonic serialized week-change cache with schema validation before cache replacement, atomic temp-file writes, strict CSP header, explicit fault banners & HTTP status codes (`200`, `400`, `404`, `503`), and 100% unique `<title>`, `<meta name="description">`, canonical URL, JSON-LD, and dynamically rendered `/og/glass.png` bytes across all active indexable routes (verified in [`docs/url-check.json`](docs/url-check.json)).
 
 ---
 
@@ -93,7 +95,7 @@ python server.py
 # Open http://127.0.0.1:8787
 ```
 
-Run the full automated regression test suite (`22` tests covering strict branch matching, AM/PM `13:30` consistency, no silent center fallback, KST midnight/year boundaries, honest denominator & zero fabricated mentions, `429`/`500`/`404`/timeout/empty/bad-JSON/IncompleteRead fault injection, concurrent monotonic week cache, AI-model water split, nationwide aggregation, multi-stage RFC 5545 UTF-8 ICS folding, unique SEO tags across every route, PNG OG renderer, CSP headers, and Python 3.10 AST syntax & secret checks):
+Run the full automated regression test suite (`25` tests covering strict branch matching, AM/PM `13:30` & colonoscopy safety, no silent center fallback, KST midnight/year boundaries, honest denominator & zero fabricated mentions, `429`/`500`/`404`/timeout/empty/bad-JSON/IncompleteRead fault injection, concurrent monotonic week cache, rank-1 AI-model water split, same-week nationwide aggregation, multi-stage RFC 5545 stable-UID UTF-8 ICS folding, unique SEO tags & OG PNG bytes across active routes, CSP headers, and Python 3.10 AST syntax & secret checks):
 
 ```bash
 python -m unittest discover -s tests -v

@@ -18,9 +18,11 @@
 | :---: | :---: | :---: |
 | ![移动端首屏 360x740](docs/screenshots/mobile-360x740-home.png) | ![移动端水杯 360x740](docs/screenshots/mobile-360x740-glass.png) | ![移动端 4 阶段清单 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
 
-| 桌面端夜间工作台 (`1440×900`) | 桌面端全国 16 区域实测报告 (`1440×900`) |
+| 桌面端夜间工作台 (`1440×900`, 离线演示) | 桌面端 `/nationwide` 报告布局 (`1440×900`, 离线演示) |
 | :---: | :---: |
 | ![桌面端首屏 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![桌面端全国报告 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
+
+> *说明：以上仓库内本地截图在未配置 `GENRANK_API_KEY` 的江南区离线演示模式下拍摄（诚实展示离线提示横幅）；在线生产环境（https://genrank-radar.onrender.com）实时聚合韩国全国 16 个区域数据。*
 
 ---
 
@@ -47,12 +49,12 @@
 
 1. **AI 分模型水杯水位对比与实时回答 X-Ray（`/` · `/r/{region}` · `/m/{model_slug}`）**：点击你昨天问过的 AI（`GPT-6 Luna`、`Claude Haiku 5.5`、`Gemini 3.5 Flash-Lite`、`Google AI Overviews`、`Naver AI Briefing`、`Naver AI Tab`），床头水杯水位会随该 AI 首推医院的官方断水线实时升降，同时 **回答 X-Ray** 将缺失标记（`未明示断水时间`、`未提及用药注意`）与 GenRank 原文摘录并列呈现。
 2. **触感夜间水杯时钟（倾斜晃动、轻啜模拟、拖拽与可选水声）**：
-   - **自然重力液面物理**：水体自然沉于杯底，配合动态 SVG 弯月液面（`#glass-wave-path`）、杯壁外侧 `+2h / +4h / +6h` 刻度线及琥珀色断水警戒线。
+   - **自然重力液面物理**：基于 `18:00` 至体检时刻的统一底部时间轴，水体自然沉于杯底，配合动态 SVG 弯月液面（`#glass-wave-path`）及与拖拽坐标 1:1 对齐的琥珀色断水警戒线。
    - **`25 mL` 轻啜模拟器**：点击 `한 모금 마셔보기 (-25mL)` 可逐口模拟饮尽剩余水分，触发液面波动与可选无素材 Web Audio API 水滴音效（默认静音）。
    - **手机倾斜与桌面拖拽晃动**：开启后支持手机 `DeviceOrientationEvent` 倾斜感知或桌面横向拖拽晃动液面；上下拖拽或键盘滑块可从 `18:00` 浏览至体检时刻，并在跨过断水线瞬间提供微弱触觉震动（`navigator.vibrate`），完整尊重 `prefers-reduced-motion`。
 3. **全国 16 区域 × 6 模型实测与 Tufte 极细条形矩阵（`/nationwide` · `/api/nationwide` · `/m/{model_slug}` · `/q/{slug}` · `/evidence/{region}`）**：并发聚合实时 GenRank API v2 全部 16 个区域数据，仅将 `status == "ok"` 且非空文本计入有效分母并细分为 4 类（`water_specific`、`fasting_specific`、`generic`、`none`），在桌面与移动端（`<details class="mobile-excerpt">`）均完整展示判定依据原句并直链 `GenRank.com`。
 4. **D-7 → D-3 → D-1 → D-Day 四阶段回访通行证与多阶段 `.ics`（`/calendar/last-sip.ics?stages=1` · `/card`）**：为体检前整周提供清晰的回访价值 —— **D-7** 抗血栓药物主治医确认、**D-3** 肠镜低渣饮食切换、**D-1** 断水倒计时、**D-Day** 清晨降压/降糖药安全边界 —— 支持 GenRank 每周数据变动提醒（`savedWeekStart`）、按预约隔离的本地检查清单、RFC 5545 UTC `Z` 且 `<=75` 字节 UTF-8 折行的 `.ics` 日历，以及 `noindex` / `private, no-store` 家属分享卡（分享医院失效时严格返回 `404`，绝不静默替换为其他医院）。
-5. **容错、安全与完整 SEO 架构**：单调递增周次序列化缓存、替换前 Schema 校验、唯一临时文件原子写入、严格 CSP 响应头、清晰状态横幅与准确 HTTP 状态码（`200`、`400`、`404`、`503`），所有可索引页面均具备 100% 唯一的 `<title>`、`<meta name="description">`、canonical、JSON-LD 与动态 `/og/glass.png`（详见 [`docs/url-check.json`](docs/url-check.json)）。
+5. **容错、安全与完整 SEO 架构**：单调递增周次序列化缓存、替换前 Schema 校验、唯一临时文件原子写入、严格 CSP 响应头、清晰状态横幅与准确 HTTP 状态码（`200`、`400`、`404`、`503`），所有活动可索引页面均具备 100% 唯一的 `<title>`、`<meta name="description">`、canonical、JSON-LD 与实际 `/og/glass.png` PNG 字节（详见 [`docs/url-check.json`](docs/url-check.json)）。
 
 ---
 
@@ -93,7 +95,7 @@ python server.py
 # 访问 http://127.0.0.1:8787
 ```
 
-运行完整自动化回归测试套件（共 `22` 项测试，涵盖分院防误匹配、`13:30` 下午体检一致性、失效中心严禁静默替换、KST 午夜与跨年边界、诚实分母与零伪造提及数、`429`/`500`/`404`/超时/空响应/损坏 JSON/`IncompleteRead` 故障注入、并发单调周次缓存、AI 分模型 5 小时断水差、全国汇总、多阶段 RFC 5545 UTF-8 ICS 折行、全路由唯一 SEO 标签、OG PNG、CSP 与 Python 3.10 AST 语法及密钥扫描）：
+运行完整自动化回归测试套件（共 `25` 项测试，涵盖分院防误匹配、`13:30` 下午体检与肠镜安全、失效中心严禁静默替换、KST 午夜与跨年边界、诚实分母与零伪造提及数、`429`/`500`/`404`/超时/空响应/损坏 JSON/`IncompleteRead` 故障注入、并发单调周次缓存、保留第 1 名医院的 AI 分模型 5 小时断水差、同周次全国汇总、多阶段 RFC 5545 稳定 UID UTF-8 ICS 折行、活动路由唯一 SEO 标签与 OG PNG 字节、CSP 与 Python 3.10 AST 语法及密钥扫描）：
 
 ```bash
 python -m unittest discover -s tests -v

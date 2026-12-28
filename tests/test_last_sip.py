@@ -664,18 +664,202 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertGreater(nw["stats"]["eligible_responses"], 0)
 
     def test_v4_multistage_ics_d7_d3_d1_d0(self) -> None:
-        """v4: ?stages=1 MUST add D-7 med check and D-3 diet check in UTC Z <= 75 UTF-8 octets."""
+        """v4: ?stages=1 MUST add D-7 med check and D-3 diet check in UTC Z <= 75 UTF-8 octets & preserve UIDs."""
+        import re
+
         snuh_slug = urllib.parse.quote("서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam")
+        code_base, _, raw_base = self._get(
+            f"/calendar/last-sip.ics?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10"
+        )
         code, _, raw = self._get(
             f"/calendar/last-sip.ics?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&stages=1"
         )
+        self.assertEqual(code_base, 200)
         self.assertEqual(code, 200)
+        base_txt = raw_base.decode("utf-8")
         ics_txt = raw.decode("utf-8")
         self.assertEqual(ics_txt.count("BEGIN:VEVENT"), 5)  # D-7 + D-3 + dinner + water + exam
         self.assertIn("D-7", ics_txt)
         self.assertIn("D-3", ics_txt)
+        # P1-4: Shared events MUST emit identical RFC 5545 UIDs across basic and stages=1 calendars
+        base_uids = set(re.findall(r"^UID:(.+)$", base_txt, re.M))
+        stage_uids = set(re.findall(r"^UID:(.+)$", ics_txt, re.M))
+        self.assertEqual(len(base_uids), 3)
+        self.assertTrue(base_uids.issubset(stage_uids), f"Shared UIDs shifted: {base_uids} vs {stage_uids}")
         for line in ics_txt.split("\r\n"):
             self.assertLessEqual(len(line.encode("utf-8")), 75)
+
+    def test_codex_p0_colonoscopy_and_med_safety(self) -> None:
+        """Codex P0-1 & P0-2: Never ban insulin universally; prep=colon omits regular checkup numeric cutoffs."""
+        # P0-1: Home page D-Day card MUST NOT tell all patients to stop insulin unconditionally
+        c_home, _, b_home = self._get("/")
+        self.assertEqual(c_home, 200)
+        html_home = b_home.decode("utf-8")
+        self.assertNotIn("당뇨약·인슐린은 저혈당 위험으로 복용 금지", html_home)
+        self.assertIn("임의로 중단·변경하지 말고", html_home)
+
+        # P0-2: /card?prep=colon and /calendar/last-sip.ics?prep=colon MUST NOT emit regular dinner/water cutoffs
+        snuh_slug = urllib.parse.quote("서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam")
+        c_card, _, b_card = self._get(
+            f"/card?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&prep=colon"
+        )
+        self.assertEqual(c_card, 200)
+        h_card = b_card.decode("utf-8")
+        self.assertIn("대장내시경 별도 안내 확인 필요", h_card)
+        self.assertNotIn("저녁 식사는", h_card)
+
+        c_ics, _, b_ics = self._get(
+            f"/calendar/last-sip.ics?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&prep=colon&stages=1"
+        )
+        self.assertEqual(c_ics, 200)
+        t_ics = b_ics.decode("utf-8")
+        # Only D-7, D-3, D-Day exam (3 events) — NO regular dinner/water cutoff events!
+        self.assertEqual(t_ics.count("BEGIN:VEVENT"), 3)
+        self.assertNotIn("저녁 식사 마감", t_ics)
+        self.assertNotIn("물 섭취 마감", t_ics)
+
+        # Invalid prep param MUST return HTTP 400
+        c_bad, _, _ = self._get(f"/card?region=seoul-gangnam&center={snuh_slug}&prep=invalid")
+        self.assertEqual(c_bad, 400)
+
+    def test_codex_p1_rank1_model_split_same_week_and_unverified_ics(self) -> None:
+        """Codex P1-1, P1-3, P1-5: Preserve rank-1 hospital, isolate mismatched weeks, omit fake official URL."""
+        from api.protocol_audit import audit_nationwide_regions
+
+        # P1-1: Rank-1 conditional hospital (강남세브란스 at 13:30) MUST NOT be swapped to Rank-2 numeric (서울대 강남센터)
+        raw_pm = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "TestModel"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "강남세브란스와 서울대 강남센터 추천",
+                    "entities": [
+                        {"id": "e2", "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 2},
+                        {"id": "e4", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 1},
+                    ],
+                }
+            ],
+        }
+        a_pm = audit_question_responses(raw_pm, "seoul-gangnam", "강남", exam_hour=13, exam_minute=30)
+        sp0 = a_pm["model_water_splits"][0]
+        self.assertIn("강남세브란스", sp0["chosen_center_name"])
+        self.assertTrue(sp0["chosen_is_rank1"])
+        self.assertFalse(sp0["has_numeric_cutoff"])
+        self.assertIsNone(sp0["timing"])
+
+        # P1-3: Different week_start across regions MUST be isolated into lagged_regions (never mixed!)
+        raw_old = dict(raw_pm, week_start="2026-12-20")
+        nw = audit_nationwide_regions({"seoul-gangnam": raw_pm, "busan": raw_old})
+        self.assertEqual(nw["week_start"], "2026-12-27")
+        self.assertEqual(nw["regions_count"], 1)
+        self.assertEqual(len(nw["lagged_regions"]), 1)
+        self.assertEqual(nw["lagged_regions"][0]["region_slug"], "busan")
+        self.assertEqual(nw["stats"]["eligible_responses"], 1)
+
+        # P1-5: Unverified hospital .ics MUST NOT label GenRank URL as "공식 안내문"
+        unv_slug = urllib.parse.quote("강남하트스캔-seoul-gangnam")
+        c_u, _, b_u = self._get(
+            f"/calendar/last-sip.ics?region=seoul-gangnam&center={unv_slug}&time=09:00&date=2027-01-10&stages=1"
+        )
+        self.assertEqual(c_u, 200)
+        unfolded = b_u.decode("utf-8").replace("\r\n ", "")
+        self.assertNotIn("공식 안내문: https://www.genrank.com", unfolded)
+        self.assertIn("예약 병원의 공식 안내문을 직접 확인하세요", unfolded)
+
+    def test_codex_p1_sitemap_mobile_model_and_unique_og_png_bytes(self) -> None:
+        """Codex P1-6, P1-7, P1-8: Sitemap zero 404, mobile excerpt on /m/, JSON-LD on /evidence, unique OG PNG bytes."""
+        import hashlib
+        import re
+
+        # P1-7: /m/{model_slug} MUST expose mobile-excerpt <details>
+        c_m, _, b_m = self._get("/m/claude-haiku-5-5")
+        self.assertEqual(c_m, 200)
+        self.assertIn('class="mobile-excerpt"', b_m.decode("utf-8"))
+
+        # P1-8: /evidence/{region} MUST include JSON-LD and /e/ title MUST include region name
+        c_ev, _, b_ev = self._get("/evidence/seoul-gangnam")
+        self.assertEqual(c_ev, 200)
+        self.assertIn("application/ld+json", b_ev.decode("utf-8"))
+
+        # P1-8: Actual rendered OG PNG bytes MUST be unique across ALL active indexable demo routes!
+        c_api, _, b_api = self._get("/api/nationwide")
+        j_api = json.loads(b_api.decode("utf-8"))
+        routes = [
+            "/",
+            "/nationwide",
+            "/r/seoul-gangnam",
+            "/q/services-health-checkup--seoul-gangnam",
+            "/evidence/seoul-gangnam",
+        ]
+        routes.extend(m["local_url"] for m in j_api["nationwide"]["model_scoreboard"])
+        routes.extend(cu["local_url"] for cu in j_api["nationwide"]["unique_center_urls"])
+
+        seen_png_hashes: dict[str, str] = {}
+        for r in routes:
+            code, _, body = self._get(r)
+            self.assertEqual(code, 200, f"Route {r} returned {code}")
+            txt = body.decode("utf-8")
+            if r.startswith("/e/"):
+                self.assertIn("(강남)", re.search(r"<title>(.*?)</title>", txt).group(1))
+            om = re.search(r'<meta property="og:image" content="(.*?)"', txt)
+            self.assertIsNotNone(om)
+            assert om is not None
+            import html as html_lib
+            og_url = html_lib.unescape(om.group(1))
+            og_path = urllib.parse.urlparse(og_url).path + "?" + urllib.parse.urlparse(og_url).query
+            c_og, _, png_bytes = self._get(og_path)
+            self.assertEqual(c_og, 200)
+            self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+            h_png = hashlib.sha256(png_bytes).hexdigest()
+            self.assertNotIn(h_png, seen_png_hashes, f"Duplicate OG PNG bytes between {r} and {seen_png_hashes.get(h_png)}")
+            seen_png_hashes[h_png] = r
+
+        # P1-6: Sitemap MUST NOT emit >12 centers (13th center would 404 on /e/)
+        raw_13 = {
+            "question": {"slug": "services-health-checkup--busan", "text": "부산 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "M1"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "부산 건강검진 센터 추천",
+                    "entities": [
+                        {"id": f"b{i}", "slug": f"busan-center-{i}", "name": f"부산센터 {i}", "rank": i}
+                        for i in range(1, 14)
+                    ],
+                }
+            ],
+        }
+        td, cdir = _make_cache_dir()
+        try:
+            def _fetch13(url: str, headers: dict[str, str]) -> dict:
+                if "/runs" in url:
+                    return {"runs": [{"week_start": "2026-12-27"}]}
+                return raw_13
+
+            c13 = GenRankClient(api_key="test-key", fetcher=_fetch13, cache_dir=cdir)
+            s13 = GenRankRadarServer(("127.0.0.1", 0), client=c13)
+            port13 = s13.server_address[1]
+            t13 = threading.Thread(target=s13.serve_forever, daemon=True)
+            t13.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port13}/sitemap.xml", timeout=10) as resp:
+                    sm_xml = resp.read().decode("utf-8")
+                busan_e = re.findall(r"<loc>https?://[^/]+(/e/busan/[^<]+)</loc>", sm_xml)
+                self.assertEqual(len(busan_e), 12)
+                for p in busan_e:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port13}{p}", timeout=5) as r2:
+                        self.assertEqual(r2.status, 200)
+            finally:
+                s13.shutdown()
+                s13.server_close()
+        finally:
+            if td is not None:
+                td.cleanup()
 
 
 if __name__ == "__main__":

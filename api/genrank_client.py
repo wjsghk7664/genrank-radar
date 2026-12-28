@@ -561,10 +561,19 @@ class GenRankClient:
                 "error_message": "전국 지역 GenRank 응답을 불러오지 못했습니다.",
             }
 
+        observed_weeks = {
+            str(d.get("week_start") or (d.get("meta") or {}).get("week_start") or "").strip()
+            for d in loaded.values()
+        }
+        observed_weeks.discard("")
+        if len(observed_weeks) > 1 or (latest_week and observed_weeks and observed_weeks != {latest_week}):
+            any_stale = True
+
         state = "stale" if any_stale else "live"
         return loaded, {
             "state": state,
             "auth_configured": True,
+            "expected_week": latest_week,
             "regions_requested": len(region_slugs),
             "regions_loaded": len(loaded),
             "regions_failed": len(failed_regions),
@@ -572,8 +581,12 @@ class GenRankClient:
             "week_start": observed_week,
             "week_changed": week_changed,
             "week_refresh_history": list(self._week_refresh_history),
-            "error_kind": "partial" if failed_regions else None,
-            "error_message": f"{len(failed_regions)}개 지역 응답 지연" if failed_regions else None,
+            "error_kind": "week_lag" if any_stale else ("partial" if failed_regions else None),
+            "error_message": (
+                "일부 지역의 측정 주가 달라 최신 동일 주차 지역만 합산했습니다."
+                if any_stale
+                else (f"{len(failed_regions)}개 지역 응답 지연" if failed_regions else None)
+            ),
         }
 
     def list_cached_center_urls(self) -> list[str]:

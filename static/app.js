@@ -103,14 +103,15 @@
   }
 
   function axisMinToSvgY(axisMin, examAxisMin) {
+    // Unified bottom-up vertical axis: 18:00 (AXIS_START_MIN) -> SVG_BOT_Y, exam -> SVG_TOP_Y
     const span = Math.max(240, examAxisMin - AXIS_START_MIN);
     const ratio = Math.max(0, Math.min(1, (axisMin - AXIS_START_MIN) / span));
-    return Math.round((SVG_TOP_Y + ratio * (SVG_BOT_Y - SVG_TOP_Y)) * 10) / 10;
+    return Math.round((SVG_BOT_Y - ratio * (SVG_BOT_Y - SVG_TOP_Y)) * 10) / 10;
   }
 
   function svgYToAxisMin(svgY, examAxisMin) {
     const span = Math.max(240, examAxisMin - AXIS_START_MIN);
-    const ratio = Math.max(0, Math.min(1, (svgY - SVG_TOP_Y) / (SVG_BOT_Y - SVG_TOP_Y)));
+    const ratio = Math.max(0, Math.min(1, (SVG_BOT_Y - svgY) / (SVG_BOT_Y - SVG_TOP_Y)));
     return Math.round((AXIS_START_MIN + ratio * span) / 5) * 5;
   }
 
@@ -166,7 +167,15 @@
    * Mirrors api/protocol_audit.py::compute_water_cutoff_for_exam 1:1 using center.rule_spec.
    * Never fabricates numeric times for conditional or unverified periods.
    */
-  function computeTimingForCenter(center, examHhmm) {
+  function computeTimingForCenter(center, examHhmm, prepProfile) {
+    if (String(prepProfile || "basic").toLowerCase() === "colon") {
+      return {
+        hasNumeric: false,
+        ruleType: "colonoscopy",
+        summary: "대장내시경 포함 시 장정결제·식이·물 마감은 일반 검진 기준과 다르므로 예약 병원의 대장내시경 안내문을 직접 확인하세요",
+        timing: null,
+      };
+    }
     const t = parseHhmm(examHhmm);
     const isPm = t.h >= 12;
     const examAxisMin = 1440 + t.h * 60 + t.m;
@@ -276,6 +285,7 @@
 
     const modelSplits = Array.isArray(boot.model_water_splits) ? boot.model_water_splits : [];
     let activeModelId = modelSplits.length ? modelSplits[0].model_id : "";
+    let comparingAiPreview = false;
     let savedWeekStart = "";
     let activePrepProfile = "basic";
     let sipsTaken = 0;
@@ -461,13 +471,14 @@
       const fullIcs = document.getElementById("ics-full-stages-link");
       if (fullIcs) {
         const c = getActiveCenter();
+        const prepPart = activePrepProfile === "colon" ? "&prep=colon" : "";
         fullIcs.setAttribute(
           "href",
           "/calendar/last-sip.ics?region=" + encodeURIComponent(boot.region_slug) +
           "&center=" + encodeURIComponent(c.slug) +
           "&time=" + encodeURIComponent(examTimeHhmm) +
           "&date=" + encodeURIComponent(examDateIso) +
-          "&stages=1"
+          "&stages=1" + prepPart
         );
       }
     }
@@ -508,7 +519,7 @@
 
     function updateGlassVisuals(dragging, customAxisMin) {
       const center = getActiveCenter();
-      const res = computeTimingForCenter(center, examTimeHhmm);
+      const res = computeTimingForCenter(center, examTimeHhmm, activePrepProfile);
       const t = parseHhmm(examTimeHhmm);
       const examAxisMin = 1440 + t.h * 60 + t.m;
 
@@ -518,10 +529,12 @@
       }
 
       if (!res.hasNumeric || !res.timing) {
+        sipsTaken = 0;
         currentWaterVisible = false;
+        currentWaterSurfaceY = SVG_BOT_Y;
         renderWaveGeometry();
         if (waterFill) {
-          waterFill.setAttribute("y", "154");
+          waterFill.setAttribute("y", String(SVG_BOT_Y));
           waterFill.setAttribute("height", "0");
         }
         if (waterSurface) waterSurface.setAttribute("opacity", "0");
@@ -535,16 +548,41 @@
           cutoffLine.setAttribute("y2", "154");
           cutoffLine.setAttribute("opacity", "0.65");
         }
+        if (sipCounter) {
+          sipCounter.textContent =
+            res.ruleType === "colonoscopy"
+              ? "대장내시경 별도 안내 확인 필요 (일반 금식 체험 중지)"
+              : "공식 시각 확인 후 체험 가능 (숫자 추정 안 함)";
+        }
+        if (sipBtn) {
+          sipBtn.disabled = true;
+          sipBtn.textContent = "공식 안내문 확인 필요";
+        }
         if (insideTime) {
-          insideTime.textContent = center.identity_verified ? "조건형 안내 확인" : "물 마감 시각 확인 필요";
+          insideTime.textContent =
+            res.ruleType === "colonoscopy"
+              ? "대장내시경 안내 확인"
+              : center.identity_verified
+              ? "조건형 안내 확인"
+              : "물 마감 시각 확인 필요";
           insideTime.setAttribute("fill", "#E39A3C");
-          insideTime.setAttribute("font-size", "15");
+          insideTime.setAttribute("font-size", "14");
         }
         if (insideNote) {
-          insideNote.textContent = center.identity_verified ? "공식 안내문 원문 참조" : "공식 안내문 직접 확인";
+          insideNote.textContent =
+            res.ruleType === "colonoscopy"
+              ? "장정결제·금식 기준 별도 적용"
+              : center.identity_verified
+              ? "공식 안내문 원문 참조"
+              : "공식 안내문 직접 확인";
         }
         if (bigClock) {
-          bigClock.textContent = center.identity_verified ? "조건형 안내 · 원문 확인 필요" : "물 마감 시각 확인 필요";
+          bigClock.textContent =
+            res.ruleType === "colonoscopy"
+              ? "대장내시경 별도 안내 확인 필요"
+              : center.identity_verified
+              ? "조건형 안내 · 원문 확인 필요"
+              : "물 마감 시각 확인 필요";
           bigClock.classList.add("past");
         }
         if (subClock) {
@@ -558,7 +596,6 @@
 
       const tm = res.timing;
       const waterCut = tm.water_axis_min;
-      const glassHeight = SVG_BOT_Y - SVG_TOP_Y;
 
       // Determine exact position: dragging mode OR live KST absolute datetime comparison
       let activeAxisMin = AXIS_START_MIN;
@@ -587,7 +624,6 @@
             activeAxisMin = AXIS_START_MIN + (nowMs - startMs) / 60000;
             liveDiffMin = Math.max(0, Math.round((cutMs - nowMs) / 60000));
           } else {
-            // Before previous evening 18:00 KST -> show full drinkable window cleanly (NEVER fake 19:30!)
             const remMs = cutMs - nowMs;
             daysAhead = Math.floor(remMs / (24 * 3600000));
             mode = examDateExplicit ? "future_days" : "preview";
@@ -603,26 +639,25 @@
       }
       wasPastCutoff = pastCutoff;
 
-      // Natural bottom-anchored water physics:
-      // Water rests on the bottom of the glass and its height reflects remaining drinkable window
-      // before cutoff (480 min = 8h evening reference scale) minus simulated sips.
-      const maxWindowMin = Math.max(480, waterCut - AXIS_START_MIN);
-      const hospCapFrac = Math.min(0.86, Math.max(0.18, Math.max(0, waterCut - AXIS_START_MIN) / maxWindowMin));
-      const cutY = Math.round((SVG_BOT_Y - hospCapFrac * glassHeight) * 10) / 10;
-      const remainMin = pastCutoff ? 0 : Math.max(0, waterCut - activeAxisMin);
-      const baseFrac = pastCutoff ? 0 : Math.min(0.86, Math.max(0.06, remainMin / maxWindowMin));
+      // Unified bottom-up coordinate system:
+      // cutY = exact time-axis position of waterCut (svgYToAxisMin(cutY) === waterCut!).
+      // Water rests on the bottom of the glass (SVG_BOT_Y) up to cutY and drains downward as time passes or sips are taken.
+      const cutY = axisMinToSvgY(waterCut, examAxisMin);
+      const curYAxis = axisMinToSvgY(activeAxisMin, examAxisMin);
+      const totalDrinkMin = Math.max(1, waterCut - AXIS_START_MIN);
+      const timeRemainRatio = pastCutoff ? 0 : Math.max(0, Math.min(1, (waterCut - activeAxisMin) / totalDrinkMin));
       const sipFactor = !dragging && !pastCutoff ? Math.max(0, 1 - sipsTaken / MAX_SIPS) : 1;
-      const effFrac = baseFrac * sipFactor;
-      const fillH = pastCutoff ? 0 : Math.max(0, Math.round(effFrac * glassHeight * 10) / 10);
+      const maxFillH = Math.max(0, SVG_BOT_Y - cutY);
+      const fillH = pastCutoff ? 0 : Math.max(0, Math.round(maxFillH * timeRemainRatio * sipFactor * 10) / 10);
       const surfaceY = Math.round((SVG_BOT_Y - fillH) * 10) / 10;
-      const remainRatio = hospCapFrac > 0 ? Math.max(0, Math.min(1, effFrac / hospCapFrac)) : 0;
+      const remainRatio = timeRemainRatio * sipFactor;
       currentWaterSurfaceY = surfaceY;
       currentWaterVisible = !(pastCutoff || fillH <= 1);
 
       if (fastingZone) {
         fastingZone.setAttribute("y", String(SVG_TOP_Y));
-        fastingZone.setAttribute("height", String(Math.max(0, Math.round((surfaceY - SVG_TOP_Y) * 10) / 10)));
-        fastingZone.setAttribute("fill-opacity", pastCutoff ? "0.14" : "0.05");
+        fastingZone.setAttribute("height", String(Math.max(0, Math.round((cutY - SVG_TOP_Y) * 10) / 10)));
+        fastingZone.setAttribute("fill-opacity", pastCutoff ? "0.14" : "0.06");
       }
       if (cutoffLine) {
         cutoffLine.setAttribute("y1", String(cutY));
@@ -657,12 +692,18 @@
         }
       }
       if (sipBtn) {
-        sipBtn.textContent = sipsTaken >= MAX_SIPS ? "유리컵 다시 채우기" : "한 모금 마셔보기 (-25mL)";
+        if (pastCutoff) {
+          sipBtn.disabled = true;
+          sipBtn.textContent = "마감 경과 (음용 불가)";
+        } else {
+          sipBtn.disabled = false;
+          sipBtn.textContent = sipsTaken >= MAX_SIPS ? "유리컵 다시 채우기" : "한 모금 마셔보기 (-25mL)";
+        }
       }
       if (cursorLine) {
-        cursorLine.setAttribute("opacity", dragging ? "0.85" : "0");
-        cursorLine.setAttribute("y1", String(surfaceY));
-        cursorLine.setAttribute("y2", String(surfaceY));
+        cursorLine.setAttribute("opacity", dragging || (pastCutoff && mode !== "preview" && mode !== "future_days") ? "0.85" : "0");
+        cursorLine.setAttribute("y1", String(curYAxis));
+        cursorLine.setAttribute("y2", String(curYAxis));
       }
 
       if (insideTime) {
@@ -732,12 +773,32 @@
       const timeKo = formatKoreanClock(t.h, t.m);
       const timed = [];
 
-      // 1) Update all hospital chips + aria-pressed + cutoff labels
+      // 1) Update all AI-model split pills dynamically so exam time / colonoscopy changes never leave stale cutoffs!
+      const timedModels = [];
+      document.querySelectorAll("#ai-model-bar .model-pill[data-model-id]").forEach(function (btn) {
+        const mid = btn.getAttribute("data-model-id") || "";
+        const mObj = modelSplits.find(function (m) { return m.model_id === mid; });
+        if (!mObj) return;
+        const c = centers.find(function (item) { return item.slug === mObj.chosen_center_slug; });
+        const r = c ? computeTimingForCenter(c, examTimeHhmm, activePrepProfile) : { hasNumeric: false, timing: null };
+        const metaEl = btn.querySelector(".mp-meta");
+        const hospName = (c && c.name) || mObj.chosen_center_name || "추천 센터";
+        const tag = r.hasNumeric && r.timing ? shortClock(r.timing.water_label_ko) : "원문 확인";
+        if (metaEl) metaEl.textContent = hospName + " · " + tag;
+        const isAct = mid === activeModelId;
+        btn.classList.toggle("active", isAct);
+        btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+        if (r.hasNumeric && r.timing) {
+          timedModels.push({ modelName: mObj.model_name, centerName: hospName, timing: r.timing });
+        }
+      });
+
+      // 2) Update all hospital chips + aria-pressed + cutoff labels
       document.querySelectorAll(".chip-btn[data-center-slug]").forEach(function (btn) {
         const slug = btn.getAttribute("data-center-slug");
         const c = centers.find(function (item) { return item.slug === slug; });
         if (!c) return;
-        const r = computeTimingForCenter(c, examTimeHhmm);
+        const r = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
         const isAct = c.slug === activeSlug;
         btn.classList.toggle("active", isAct);
         btn.classList.toggle("unverified", !r.hasNumeric);
@@ -745,6 +806,8 @@
         if (r.hasNumeric && r.timing) {
           btn.textContent = c.name + " · " + shortClock(r.timing.water_label_ko);
           timed.push({ center: c, timing: r.timing });
+        } else if (r.ruleType === "colonoscopy") {
+          btn.textContent = c.name + " · 대장내시경 확인";
         } else if (c.identity_verified) {
           btn.textContent = c.name + " · 조건형 확인";
         } else {
@@ -752,18 +815,43 @@
         }
       });
 
-      // 2) Update time pills aria-pressed
+      // 3) Update time pills aria-pressed
       document.querySelectorAll(".time-pill[data-exam-time]").forEach(function (btn) {
         const isSel = btn.getAttribute("data-exam-time") === examTimeHhmm;
         btn.classList.toggle("active", isSel);
         btn.setAttribute("aria-pressed", isSel ? "true" : "false");
       });
 
-      // 3) Update hero spread headline dynamically
+      // 4) Update hero spread headline dynamically (aligned 1:1 with SSR AI-model split priority)
       const heroEl = document.getElementById("hero-spread-subline");
       if (heroEl) {
         clearNode(heroEl);
-        if (timed.length >= 2) {
+        if (activePrepProfile === "colon") {
+          heroEl.textContent =
+            "대장내시경 포함 검진은 장정결제 복용과 식이·물 마감 시각이 일반 검진 기준과 크게 다릅니다. 예약 병원의 대장내시경 전용 안내문을 반드시 확인해 주세요.";
+        } else if (timedModels.length >= 2) {
+          timedModels.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
+          const em = timedModels[0];
+          const lm = timedModels[timedModels.length - 1];
+          const mSpreadH = (lm.timing.water_axis_min - em.timing.water_axis_min) / 60;
+          if (mSpreadH > 0) {
+            heroEl.appendChild(document.createTextNode("어제 어떤 AI에게 물어봤는지에 따라 오늘 밤 물 마감 시각이 "));
+            const ms = document.createElement("strong");
+            ms.textContent = formatHoursClean(mSpreadH) + "시간";
+            heroEl.appendChild(ms);
+            heroEl.appendChild(document.createTextNode(" 달라집니다. " + boot.region_name_ko + " " + timeKo + " 검진 기준, "));
+            const s1 = document.createElement("strong");
+            s1.textContent = em.modelName;
+            heroEl.appendChild(s1);
+            heroEl.appendChild(document.createTextNode(" 추천(" + em.centerName + " · " + shortClock(em.timing.water_label_ko) + ")과 "));
+            const s2 = document.createElement("strong");
+            s2.textContent = lm.modelName;
+            heroEl.appendChild(s2);
+            heroEl.appendChild(document.createTextNode(" 추천(" + lm.centerName + " · " + shortClock(lm.timing.water_label_ko) + ")의 차이입니다."));
+          } else {
+            heroEl.textContent = boot.region_name_ko + " 추천 병원 중 " + timeKo + " 기준 공식 시각 확인 기관을 유리컵으로 확인하세요.";
+          }
+        } else if (timed.length >= 2) {
           timed.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
           const earliest = timed[0];
           const latest = timed[timed.length - 1];
@@ -795,7 +883,7 @@
         }
       }
 
-      // 4) Update bottom hospital comparison list + propagate time/date into /e/ and topbar links
+      // 5) Update bottom hospital comparison list + propagate time/date into /e/ and topbar links
       const qs = "?time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso);
       const topQs = "?center=" + encodeURIComponent(activeSlug) + "&time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso);
       document.querySelectorAll(".topbar-links a[href*='#']").forEach(function (a) {
@@ -809,7 +897,7 @@
         const slug = li.getAttribute("data-compare-slug");
         const c = centers.find(function (item) { return item.slug === slug; });
         if (!c) return;
-        const r = computeTimingForCenter(c, examTimeHhmm);
+        const r = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
         const nameA = li.querySelector("a.center-name");
         const subSp = li.querySelector("span.center-sub");
         if (nameA) nameA.setAttribute("href", c.local_url + qs);
@@ -817,6 +905,8 @@
           let cutTxt = "공식 물 마감: 확인 필요 (미등록)";
           if (r.hasNumeric && r.timing) {
             cutTxt = "공식 물 마감(" + timeKo + " 기준): " + r.timing.water_label_ko;
+          } else if (r.ruleType === "colonoscopy") {
+            cutTxt = "대장내시경 별도 안내 확인 필요";
           } else if (c.identity_verified) {
             cutTxt = "조건형 안내: " + r.summary;
           }
@@ -827,7 +917,7 @@
 
     function renderAll() {
       const c = getActiveCenter();
-      const res = computeTimingForCenter(c, examTimeHhmm);
+      const res = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
       const t = parseHhmm(examTimeHhmm);
       const timeKo = formatKoreanClock(t.h, t.m);
 
@@ -931,17 +1021,18 @@
         medNoticeEl.textContent = c.med_notice;
       }
 
-      // Rebuild action buttons cleanly so text, class, priority, AND href always match the active center!
+      // Rebuild action buttons cleanly so text, class, priority, AND href always match the active center & prep profile!
+      const prepQs = activePrepProfile === "colon" ? "&prep=colon" : "";
       const icsUrl =
         "/calendar/last-sip.ics?region=" + encodeURIComponent(boot.region_slug) +
         "&center=" + encodeURIComponent(c.slug) +
         "&time=" + encodeURIComponent(examTimeHhmm) +
-        "&date=" + encodeURIComponent(examDateIso);
+        "&date=" + encodeURIComponent(examDateIso) + prepQs;
       const shareUrl =
         window.location.origin + "/card?region=" + encodeURIComponent(boot.region_slug) +
         "&center=" + encodeURIComponent(c.slug) +
         "&time=" + encodeURIComponent(examTimeHhmm) +
-        "&date=" + encodeURIComponent(examDateIso);
+        "&date=" + encodeURIComponent(examDateIso) + prepQs;
 
       if (actionStrip) {
         clearNode(actionStrip);
@@ -985,7 +1076,9 @@
       }
 
       if (bookingNote) {
-        if (restoredBooking) {
+        if (comparingAiPreview) {
+          bookingNote.textContent = "AI 추천 비교 중 (저장된 내 예약은 유지됨)";
+        } else if (restoredBooking) {
           bookingNote.textContent = "저장된 예약 복원됨 (" + examDateIso + ")";
         } else if (examDateExplicit) {
           bookingNote.textContent = examDateIso + " 예약일 설정됨";
@@ -1027,19 +1120,18 @@
       }
     }
 
-    // Bind AI-model split pills, prep profile toggles, sip / audio / tilt controls
+    // Bind AI-model split pills: comparison preview ONLY (never overwrites user's saved hospital booking!)
     document.querySelectorAll("#ai-model-bar .model-pill[data-model-id]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const mid = btn.getAttribute("data-model-id") || "";
         const mObj = modelSplits.find(function (m) { return m.model_id === mid; });
         if (!mObj) return;
         activeModelId = mid;
+        comparingAiPreview = true;
         renderModelXray(mObj);
         if (mObj.chosen_center_slug) {
           activeSlug = mObj.chosen_center_slug;
           sipsTaken = 0;
-          restoredBooking = false;
-          persistBooking();
           renderAll();
         }
         vibrateBrief(20);
@@ -1050,13 +1142,15 @@
     document.querySelectorAll("[data-prep-profile]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activePrepProfile = btn.getAttribute("data-prep-profile") || "basic";
-        persistBooking();
-        updateReturnPassStages();
+        sipsTaken = 0;
+        if (!comparingAiPreview) persistBooking();
+        renderAll();
       });
     });
 
     if (sipBtn) {
       sipBtn.addEventListener("click", function () {
+        if (sipBtn.disabled) return;
         if (sipsTaken >= MAX_SIPS) {
           sipsTaken = 0;
           if (soundEnabled) playWaterTone("refill");
@@ -1127,11 +1221,12 @@
       window.requestAnimationFrame(tickWave);
     }
 
-    // Bind hospital chips, exam time pills, and exam date picker
+    // Bind hospital chips, exam time pills, and exam date picker (explicit booking changes persist)
     document.querySelectorAll(".chip-btn[data-center-slug]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeSlug = btn.getAttribute("data-center-slug") || activeSlug;
         sipsTaken = 0;
+        comparingAiPreview = false;
         restoredBooking = false;
         const matchedModel = modelSplits.find(function (m) { return m.chosen_center_slug === activeSlug; });
         if (matchedModel) {
@@ -1148,7 +1243,7 @@
       btn.addEventListener("click", function () {
         examTimeHhmm = btn.getAttribute("data-exam-time") || "09:00";
         restoredBooking = false;
-        persistBooking();
+        if (!comparingAiPreview) persistBooking();
         renderAll();
       });
     });
@@ -1159,7 +1254,7 @@
           examDateIso = dateInput.value;
           examDateExplicit = true;
           restoredBooking = false;
-          persistBooking();
+          if (!comparingAiPreview) persistBooking();
           renderAll();
         }
       });
@@ -1218,6 +1313,11 @@
     }
 
     bindChecklistOnce();
+    const initMatchedModel = modelSplits.find(function (m) { return m.chosen_center_slug === activeSlug; }) || modelSplits[0];
+    if (initMatchedModel) {
+      activeModelId = initMatchedModel.model_id;
+      renderModelXray(initMatchedModel);
+    }
     renderAll();
 
     if (droppedSavedCenterName) {

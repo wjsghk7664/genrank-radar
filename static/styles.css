@@ -285,6 +285,13 @@ a:hover {
 .sip-btn:active {
   transform: translateY(1px);
 }
+.sip-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-color: var(--rule);
+  background: var(--well);
+  color: var(--ink-3);
+}
 .sip-btn.is-secondary {
   border-color: var(--rule-strong);
   background: var(--well);

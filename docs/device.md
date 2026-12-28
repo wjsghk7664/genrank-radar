@@ -8,7 +8,7 @@
 | :---: | :---: | :---: |
 | ![Mobile Home 360x740](screenshots/mobile-360x740-home.png) | ![Mobile Glass 360x740](screenshots/mobile-360x740-glass.png) | ![Mobile Return Pass 360x740](screenshots/mobile-360x740-return-pass.png) |
 
-| Mobile Nationwide Audit (`390×844`, 2x DPR) | Desktop Nightstand Workspace (`1440×900`) | Desktop Nationwide Audit (`1440×900`) |
+| Mobile `/nationwide` Layout (`390×844`, Offline Demo) | Desktop Nightstand Workspace (`1440×900`, Offline Demo) | Desktop `/nationwide` Layout (`1440×900`, Offline Demo) |
 | :---: | :---: | :---: |
 | ![Mobile Nationwide 390x844](screenshots/mobile-390x844-nationwide.png) | ![Desktop Home 1440x900](screenshots/desktop-1440x900-home.png) | ![Desktop Nationwide 1440x900](screenshots/desktop-1440x900-nationwide.png) |
 
@@ -35,11 +35,11 @@ All metrics below were collected directly via CDP `Runtime.evaluate` inside head
 Verified programmatically at `390×844` mobile emulation with `0` runtime errors:
 
 1. **AI-Model Water Split Switching (`#ai-model-bar .model-pill`)**:
-   - Clicking from `GPT-6 Luna` (`KMI 한국의학연구소 강남검진센터`, `20:00`) to `Claude Haiku 5.5` (`서울대학교병원 헬스케어시스템 강남센터`, `01:00`) instantaneously updated `#active-center-name`, switched `#xray-model-title` to `Claude Haiku 5.5 실제 응답 엑스레이`, and lifted `#glass-water-fill` height from `47.5 px` to `163.4 px`.
+   - Clicking from `GPT-6 Luna` (`KMI 한국의학연구소 강남검진센터`, `20:00`) to `Claude Haiku 5.5` (`서울대학교병원 헬스케어시스템 강남센터`, `01:00`) instantaneously updated `#active-center-name`, switched `#xray-model-title` to `Claude Haiku 5.5 실제 응답 엑스레이`, and lifted `#glass-water-fill` height from `25.3 px` to `88.7 px` (without overwriting the user's saved hospital booking).
 2. **Tactile Sip Simulator (`#sip-btn`)**:
-   - Clicking `한 모금 마셔보기 (-25mL)` drained `#glass-water-fill` smoothly from `163.4 px` to `147.1 px`, animated the curved SVG meniscus wave (`#glass-wave-path`), and updated `#sip-counter` to `250mL 잔 기준 · 남은 체험 9모금 (225mL)`.
-3. **4-Stage Return Pass Profile Switching (`[data-prep-profile="colon"]`)**:
-   - Selecting `대장내시경 포함` highlighted the `D-3 · 3일 전` low-residue diet card with `.is-priority` (`2px` amber inset top rule) and synchronized the 4-stage `.ics` calendar export link (`?stages=1`).
+   - Clicking `한 모금 마셔보기 (-25mL)` drained `#glass-water-fill` smoothly from `88.7 px` to `79.8 px`, animated the curved SVG meniscus wave (`#glass-wave-path`), and updated `#sip-counter` to `250mL 잔 기준 · 남은 체험 9모금 (225mL)`.
+3. **4-Stage Return Pass & Colonoscopy Safety (`[data-prep-profile="colon"]`)**:
+   - Selecting `대장내시경 포함` highlighted the `D-3 · 3일 전` low-residue diet card with `.is-priority` (`2px` amber inset top rule), switched the glass/card/calendar to conditional colonoscopy guidance (omitting regular checkup cutoffs), disabled the sip simulator, and propagated `&prep=colon` to `.ics` and `/card`.
 4. **Device Motion & Accessibility Safety**:
    - `DeviceOrientationEvent` tilt sloshing activates only on explicit user button gesture (`#tilt-toggle-btn`, handling iOS `requestPermission()` gracefully) and desktop pointer drag tilts horizontally without scroll hijack (`touch-action: none` scoped exclusively to `#glass-touch-zone`).
    - Web Audio API water-droplet / cutoff feedback defaults to **off** (`aria-pressed="false"`) and requires explicit opt-in (`#sound-toggle-btn`).

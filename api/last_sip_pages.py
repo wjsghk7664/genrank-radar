@@ -67,9 +67,10 @@ def _week_label(week_start: str, iso_week: str) -> str:
 
 
 def _axis_min_to_svg_y(axis_min: float, exam_axis_min: float) -> float:
+    """Unified bottom-up vertical time axis: 18:00 (AXIS_START_MIN) -> SVG_BOT_Y, exam -> SVG_TOP_Y."""
     span = max(240.0, float(exam_axis_min - AXIS_START_MIN))
     ratio = max(0.0, min(1.0, (float(axis_min) - AXIS_START_MIN) / span))
-    return round(SVG_TOP_Y + ratio * (SVG_BOT_Y - SVG_TOP_Y), 1)
+    return round(SVG_BOT_Y - ratio * (SVG_BOT_Y - SVG_TOP_Y), 1)
 
 
 def _og_water_level_pct(center: dict[str, Any] | None) -> int:
@@ -139,18 +140,17 @@ def _build_status_banner(
 
 
 def _render_glass_svg(center: dict[str, Any] | None) -> str:
-    """ALWAYS render full SVG layers (#glass-water-fill, #glass-water-surface, #glass-fasting-zone,
-    #glass-cutoff-line, #glass-cursor-line, #glass-wave-path) with natural bottom-anchored liquid physics.
+    """ALWAYS render full SVG layers with unified bottom-up time axis (18:00 at bottom -> exam at top).
+    The amber cutoff line sits at exact _axis_min_to_svg_y(water_axis_min), and water rests naturally
+    at the bottom of the glass beneath the cutoff line.
     """
     has_num = bool(center and center.get("has_numeric_cutoff") and center.get("timing"))
     if has_num and center is not None:
         tm = center["timing"]
-        remain_min = max(0.0, float(tm["water_axis_min"] - AXIS_START_MIN))
-        base_frac = min(0.86, max(0.18, remain_min / 480.0)) if remain_min > 0 else 0.0
-        fill_h = round(base_frac * (SVG_BOT_Y - SVG_TOP_Y), 1)
-        water_y = round(SVG_BOT_Y - fill_h, 1)
-        cut_y = water_y
-        fast_h = max(0.0, round(water_y - SVG_TOP_Y, 1))
+        cut_y = _axis_min_to_svg_y(tm["water_axis_min"], tm["exam_axis_min"])
+        water_y = cut_y
+        fill_h = max(0.0, round(SVG_BOT_Y - cut_y, 1))
+        fast_h = max(0.0, round(cut_y - SVG_TOP_Y, 1))
         surf_op = "1" if fill_h > 0 else "0"
         center_txt = _short_clock(tm["water_label_ko"])
         sub_txt = f"공식 물 마감 · {tm['water_fast_hours']:.1f}시간 공복".replace(".0시간", "시간")
@@ -192,19 +192,9 @@ def _render_glass_svg(center: dict[str, Any] | None) -> str:
         <line id="glass-water-surface" x1="34" y1="{water_y}" x2="186" y2="{water_y}" stroke="#9AE2F0" stroke-width="1.5" opacity="{surf_op}" />
         <line id="glass-cutoff-line" x1="20" y1="{cut_y}" x2="200" y2="{cut_y}" stroke="#E39A3C" stroke-width="2" stroke-dasharray="6 4" opacity="{cut_op}" />
         <line id="glass-cursor-line" x1="34" y1="{water_y}" x2="186" y2="{water_y}" stroke="#EDF2F6" stroke-width="1.5" stroke-dasharray="3 3" opacity="0" />
-        <g opacity="0.52" fill="#9DB2C4" font-size="8.5" font-weight="600">
-          <line x1="172" y1="88" x2="181" y2="88" stroke="#9DB2C4" stroke-width="1" />
-          <line x1="170" y1="143" x2="179" y2="143" stroke="#9DB2C4" stroke-width="1" />
-          <line x1="168" y1="198" x2="177" y2="198" stroke="#9DB2C4" stroke-width="1" />
-        </g>
         <rect x="46" y="109" width="128" height="58" rx="8" fill="#0B1118" fill-opacity="0.78" />
         <text id="glass-inside-time" x="110" y="135" text-anchor="middle" fill="{time_fill}" font-size="{time_size}" font-weight="700">{_e(center_txt)}</text>
         <text id="glass-inside-note" x="110" y="156" text-anchor="middle" fill="#D8E9F0" font-size="10.5">{_e(sub_txt)}</text>
-      </g>
-      <g opacity="0.6" fill="#9DB2C4" font-size="9" font-weight="600">
-        <text x="190" y="91">+6h</text>
-        <text x="188" y="146">+4h</text>
-        <text x="186" y="201">+2h</text>
       </g>
       <path d="M34 38 L44 246 Q45 256 56 256 L164 256 Q175 256 176 246 L186 38"
             fill="none" stroke="#CFDCE6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
@@ -507,12 +497,16 @@ def render_region_or_home_page(
     if nationwide and nationwide.get("stats"):
         nst = nationwide["stats"]
         n_regs = nationwide.get("regions_count", 1)
+        lagged = nationwide.get("lagged_regions") or []
         is_nw_demo = bool(nationwide_diag and nationwide_diag.get("state") == "demo")
-        nw_scope = (
-            f"오프라인 데모({n_regs}개 지역)"
-            if is_nw_demo
-            else f"전국 {n_regs}개 지역 실시간 합산"
-        )
+        is_nw_stale = bool(nationwide_diag and nationwide_diag.get("state") == "stale") or bool(lagged)
+        nw_wk_ko = _week_label(str(nationwide.get("week_start") or ""), str(nationwide.get("iso_week") or ""))
+        if is_nw_demo:
+            nw_scope = f"오프라인 데모({n_regs}개 지역)"
+        elif is_nw_stale:
+            nw_scope = f"동일 주차 {n_regs}개 지역 합산 (지연·이전 주차 {len(lagged)}곳 분리)"
+        else:
+            nw_scope = f"전국 {n_regs}개 지역 실시간 합산"
         m_bars = []
         for mb in nationwide.get("model_scoreboard", []):
             w_pct = max(2.0, min(100.0, float(mb["water_omission_pct"])))
@@ -530,14 +524,22 @@ def render_region_or_home_page(
                 </div>
                 """
             )
+        lag_note_html = ""
+        if lagged:
+            lag_names = ", ".join(f"{lr['region_name_ko']}({lr['week_start']})" for lr in lagged[:6])
+            lag_note_html = (
+                f'<p class="section-meta" style="margin:0 0 12px;color:var(--amber);">'
+                f'동일 주차 합산 원칙에 따라 측정 주가 다른 {len(lagged)}개 지역({ _e(lag_names) })은 본 집계에서 분리했습니다.</p>'
+            )
         nationwide_html = f"""
         <section class="section" id="nationwide-discovery">
           <div class="section-head">
             <h2>{_e(nw_scope)} · AI 건강검진 답변 전수 해부</h2>
-            <span class="section-meta">{_e(wk_ko)} · <a href="/nationwide">전국 16지역 전체 리포트 ↗</a></span>
+            <span class="section-meta">{_e(nw_wk_ko)} · <a href="/nationwide">전국 16지역 전체 리포트 ↗</a></span>
           </div>
+          {lag_note_html}
           <p class="evidence-lead">
-            실제 GenRank.com 유효 답변 <strong>{nst['eligible_responses']}건</strong>({n_regs}개 지역)을 전수 분석한 결과,
+            실제 GenRank.com 유효 답변 <strong>{nst['eligible_responses']}건</strong>({n_regs}개 지역, {_e(nw_wk_ko)})을 전수 분석한 결과,
             구체적 물 마감 시각을 알려준 답변은 <strong>{nst['water_specific_count']}건({nst['water_specific_pct']:.1f}%)</strong>,
             복용 약물 주의를 적은 답변은 <strong>{nst['medication_count']}건({nst['medication_pct']:.1f}%)</strong>뿐이었고,
             <strong>{nst['none_count']}건({nst['none_pct']:.1f}%)</strong>은 금식·물 안내를 아예 빠뜨렸습니다.
@@ -807,8 +809,8 @@ def render_region_or_home_page(
         </li>
         <li class="pass-step" data-stage="d0">
           <div class="pass-tag">D-Day · 당일 새벽</div>
-          <strong>혈압약·당뇨약 경계 &amp; 출발 점검</strong>
-          <p>당뇨약·인슐린은 저혈당 위험으로 복용 금지(지참), 혈압약은 병원 지침에 따라 소량 물 복용 여부를 확인하세요.</p>
+          <strong>복용 약물 확인 &amp; 출발 점검</strong>
+          <p>복용 중인 혈압약·당뇨약·인슐린·항혈전제는 임의로 중단·변경하지 말고 처방 의료진과 예약 병원 공식 안내문 기준을 따르세요.</p>
         </li>
       </ol>
       <div class="action-strip" style="margin-top:14px;">
@@ -1037,7 +1039,7 @@ def render_center_detail_page(
     </section>
     """
 
-    title = f"{center['name']} 건강검진 물 마감 시각 — 마지막 한 모금 | 출처: GenRank.com"
+    title = f"{center['name']} ({region_name_ko}) 건강검진 물 마감 시각 — 마지막 한 모금 | 출처: GenRank.com"
     desc = f"{center['name']} ({region_name_ko}) 공식 금식·물 마감 기준 확인. {wk_ko}, 출처: GenRank.com."
     canon = f"{base_url.rstrip('/')}/e/{_q(region_slug)}/{_q(center['slug'])}"
     og_params: dict[str, str] = {
@@ -1127,6 +1129,7 @@ def render_question_audit_page(
     canon = f"{base_url.rstrip('/')}/q/{_q(audit['question_slug'])}"
     og_params: dict[str, str] = {
         "region": region_slug,
+        "headline": "QUESTION AUDIT",
         "gap": f"WATER AUDIT {stats['water_specific_count']}/{stats['eligible_responses']}",
     }
     if week_start:
@@ -1232,16 +1235,26 @@ def render_evidence_page(
     title = f"{region_name_ko} 검증 근거 및 집계 기준 — 마지막 한 모금 | 출처: GenRank.com"
     desc = f"{region_name_ko} 건강검진 AI 답변 유효 {stats['eligible_responses']}건 집계 기준, 제외 사유, 1차 병원 공식 출처 목록. {wk_ko}."
     canon = f"{base_url.rstrip('/')}/evidence/{_q(region_slug)}"
-    og_params: dict[str, str] = {"region": region_slug, "gap": "EVIDENCE LEDGER"}
+    og_params: dict[str, str] = {"region": region_slug, "headline": "EVIDENCE LEDGER", "gap": f"{stats['eligible_responses']} RESPONSES AUDITED"}
     if week_start:
         og_params["week"] = f"WEEK {week_start}"
     og_img = f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params)
+    ev_json_ld: dict[str, Any] = {
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": title,
+        "description": desc,
+        "url": canon,
+        "isBasedOn": audit["genrank_question_url"],
+    }
+    if week_start:
+        ev_json_ld["dateModified"] = week_start
     return _render_shell(
         title=title,
         description=desc,
         canonical_url=canon,
         og_image_url=og_img,
-        json_ld=None,
+        json_ld=ev_json_ld,
         region_slug=region_slug,
         week_start=week_start,
         iso_week=iso_week,
@@ -1258,6 +1271,7 @@ def render_personal_share_card(
     audit: dict[str, Any],
     diag: dict[str, Any],
     center_slug: str,
+    prep_profile: str = "basic",
 ) -> str | None:
     """Link-accessible personal timetable card (noindex, private, no-store).
     Returns None if an explicit center_slug is not found (NEVER substitutes another hospital!).
@@ -1282,8 +1296,21 @@ def render_personal_share_card(
     exam_time_hhmm = audit["exam_time_hhmm"]
     exam_time_ko = audit["exam_time_ko"]
     exam_date_iso = audit["exam_date_iso"]
+    is_colon = (prep_profile or "basic").strip().lower() == "colon"
 
-    if center.get("has_numeric_cutoff") and center.get("timing"):
+    if is_colon:
+        headline = f"{center['name']} · 대장내시경 별도 안내 확인 필요"
+        detail = (
+            f"{exam_date_iso} {exam_time_ko} 대장내시경 포함 예약 — "
+            "장정결제 복용 및 금식·물 마감 시각은 일반 검진 기준과 다르므로 예약 병원의 대장내시경 공식 안내문을 직접 확인해 주세요."
+        )
+        off_url = center["official_url"] or center["official_search_url"]
+        glass_center: dict[str, Any] | None = {
+            "identity_verified": bool(center.get("identity_verified")),
+            "has_numeric_cutoff": False,
+            "timing": None,
+        }
+    elif center.get("has_numeric_cutoff") and center.get("timing"):
         tm = center["timing"]
         headline = f"{center['name']} · 물 마감 {tm['water_label_ko']}"
         detail = (
@@ -1291,18 +1318,22 @@ def render_personal_share_card(
             f"저녁 식사는 {tm['dinner_label_ko']}까지, 물은 {tm['water_label_ko']}까지입니다."
         )
         off_url = center["official_url"]
+        glass_center = center
     elif center.get("identity_verified"):
         headline = f"{center['name']} · 조건형 안내 확인 필요"
         detail = f"{exam_date_iso} {exam_time_ko} 검진 예약 — {center['period_summary']}."
         off_url = center["official_url"]
+        glass_center = center
     else:
         headline = f"{center['name']} · 물 마감 시각 확인 필요"
         detail = f"{exam_date_iso} {exam_time_ko} 검진 예약 — 병원에서 받은 문자·안내문의 물 마감 시각을 직접 확인해 주세요."
         off_url = center["official_search_url"]
+        glass_center = center
 
-    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
-        {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
-    )
+    ics_q = {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    if is_colon:
+        ics_q["prep"] = "colon"
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(ics_q)
     back_qs = urllib.parse.urlencode({"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso})
 
     body_html = f"""
@@ -1319,7 +1350,7 @@ def render_personal_share_card(
         </div>
       </div>
       <div class="glass-column" style="max-width:340px;margin:0 auto 20px;">
-        {_render_glass_svg(center)}
+        {_render_glass_svg(glass_center)}
       </div>
       <div class="med-box" style="margin-bottom:18px;">
         <strong>복용 약물 안전 안내</strong>
@@ -1367,6 +1398,14 @@ def render_nationwide_page(
     wk_ko = _week_label(week_start, iso_week)
     nst = nationwide["stats"]
     n_regs = nationwide["regions_count"]
+    lagged = nationwide.get("lagged_regions") or []
+    lag_banner = ""
+    if lagged:
+        lag_desc = ", ".join(f"{lr['region_name_ko']}({lr['week_start']})" for lr in lagged)
+        lag_banner = (
+            f'<p class="section-meta" style="margin:10px 0 0;color:var(--amber);">'
+            f'동일 측정 주({ _e(wk_ko) }) 기준 정확도를 위해 측정 주가 다른 {len(lagged)}개 지역({_e(lag_desc)})은 합산 통계에서 분리했습니다.</p>'
+        )
 
     model_rows = []
     for mb in nationwide.get("model_scoreboard", []):
@@ -1408,6 +1447,7 @@ def render_nationwide_page(
           혈압약·당뇨약·항혈전제 주의를 적은 답변은 <strong>{nst['medication_count']}건({nst['medication_pct']:.1f}%)</strong>,
           금식·물 기준을 전혀 적지 않은 답변은 <strong>{nst['none_count']}건({nst['none_pct']:.1f}%)</strong>이었습니다.
         </p>
+        {lag_banner}
         <div class="meta-stamp">
           <span>{_e(wk_ko)}</span>
           <span>·</span>
@@ -1497,13 +1537,16 @@ def render_model_audit_page(
     for rr in mb.get("region_rows", []):
         med_ko = "언급" if rr["medication_mentioned"] else "미언급"
         centers_txt = ", ".join(rr.get("mentioned_centers", [])[:3]) or "—"
+        ev_sent = str(rr.get("evidence_sentence") or "")
         rows_html.append(
             "<tr>"
             f"<td><a href=\"/r/{_q(rr['region_slug'])}\"><strong>{_e(rr['region_name_ko'])}</strong></a></td>"
-            f"<td>{_e(rr['verdict_ko'])}</td>"
+            f"<td>{_e(rr['verdict_ko'])}"
+            f"<details class=\"mobile-excerpt\"><summary>판정 근거 문장 보기</summary><p>{_e(ev_sent)}</p></details>"
+            f"</td>"
             f"<td>{med_ko}</td>"
             f"<td>{_e(centers_txt)}</td>"
-            f"<td class=\"col-desktop-excerpt\">{_e(rr['evidence_sentence'])}</td>"
+            f"<td class=\"col-desktop-excerpt\">{_e(ev_sent)}</td>"
             "</tr>"
         )
 

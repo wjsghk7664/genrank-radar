@@ -18,9 +18,11 @@
 | :---: | :---: | :---: |
 | ![모바일 첫 화면 360x740](docs/screenshots/mobile-360x740-home.png) | ![모바일 유리컵 360x740](docs/screenshots/mobile-360x740-glass.png) | ![모바일 4단계 패스 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
 
-| 데스크톱 야간 시계 작업 공간 (`1440×900`) | 데스크톱 전국 16개 지역 전수 리포트 (`1440×900`) |
+| 데스크톱 야간 시계 작업 공간 (`1440×900`, 오프라인 데모) | 데스크톱 `/nationwide` 리포트 레이아웃 (`1440×900`, 오프라인 데모) |
 | :---: | :---: |
 | ![데스크톱 첫 화면 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![데스크톱 전국 실측 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
+
+> *안내: 위 저장소 내 로컬 캡처는 `GENRANK_API_KEY` 미설정 오프라인 강남 데모 모드로 촬영되어 정직한 데모 배너가 표시됩니다. 실서비스(https://genrank-radar.onrender.com)에서는 전국 16개 지역 실시간 데이터가 집계됩니다.*
 
 ---
 
@@ -47,12 +49,12 @@
 
 1. **AI 모델별 유리컵 수위 비교 & 실제 응답 엑스레이 (`/` · `/r/{region}` · `/m/{model_slug}`)**: 어제 검색했던 AI(`GPT-6 Luna`, `Claude Haiku 5.5`, `Gemini 3.5 Flash-Lite`, `Google AI Overviews`, `Naver AI Briefing`, `Naver AI Tab`)를 탭하면 해당 AI의 1순위 병원 기준에 맞춰 유리컵 수위가 즉시 오르내리며, **실제 응답 엑스레이**가 누락 항목(`물 마감 시각 미명시`, `복용 약물 주의 미언급`)을 GenRank 원문 발췌와 나란히 보여 줍니다.
 2. **촉각적 야간 유리컵 시계 (기울기·한 모금·드래그·선택형 물소리)**:
-   - **자연 중력 수면 물리**: 유리컵 바닥에서 수면이 자연스럽게 차오르며, 살아 움직이는 SVG 곡면 수면(`#glass-wave-path`), 유리벽 외곽 `+2h / +4h / +6h` 눈금, 주황색 마감 경계선을 직관적으로 표현합니다.
+   - **자연 중력 수면 물리**: `18:00`~검진 시각의 단일 하단 기준 시간축 위에서 유리컵 바닥부터 수면이 차오르며, 살아 움직이는 SVG 곡면 수면(`#glass-wave-path`)과 드래그 좌표가 1:1로 일치하는 주황색 마감 경계선을 표현합니다.
    - **한 모금(`-25mL`) 체험 시뮬레이터**: `한 모금 마셔보기 (-25mL)`를 누르면 남은 물 허용량이 실제로 한 모금씩 줄어들며 잔물결과 선택형 Web Audio API 물방울 소리(기본 꺼짐)가 반응합니다.
    - **스마트폰 기울기 & 드래그 찰랑임**: 사용자가 켠 경우에만 `DeviceOrientationEvent`(모바일) 또는 가로 포인터 드래그(데스크톱)로 수면이 기울어지며, 세로 드래그·키보드 슬라이더로 `18:00`부터 검진 시각까지 탐색할 때 마감선 통과 순간 짧은 진동(`navigator.vibrate`)을 제공합니다. `prefers-reduced-motion`을 완전 준수합니다.
 3. **전국 16개 지역 × 6개 AI 모델 실측 & Tufte 헤어라인 매트릭스 (`/nationwide` · `/api/nationwide` · `/m/{model_slug}` · `/q/{slug}` · `/evidence/{region}`)**: 실시간 GenRank API v2에서 16개 지역을 병렬 집계하며, 명시적으로 `status == "ok"`이고 비어 있지 않은 문자열 답변만 유효 분모에 포함해 4단계(`water_specific`, `fasting_specific`, `generic`, `none`)로 분류합니다. 모바일에서도 `<details class="mobile-excerpt">`로 판정 근거 문장을 100% 공개하고 `GenRank.com` 원문과 직결합니다.
 4. **D-7 → D-3 → D-1 → D-Day 4단계 재방문 검진 패스 & 일괄 `.ics` (`/calendar/last-sip.ics?stages=1` · `/card`)**: 검진 일주일 전부터 당일 새벽까지 다시 열어 볼 이유를 제공합니다 — **D-7** 항혈전제 주치의 확인, **D-3** 대장내시경 저잔사 식이 전환, **D-1** 마지막 물 마감 카운트다운, **D-Day** 혈압약·당뇨약 경계 점검 — 저장 시점의 GenRank 측정 주 변동 감시(`savedWeekStart`), 예약별 로컬 체크리스트, RFC 5545 UTC `Z` `<=75` 옥텟 UTF-8 `.ics` 캘린더, 그리고 `noindex` / `private, no-store` 부모님 공유 카드(만료된 병원은 타 병원으로 대체하지 않고 `404` 반환)를 제공합니다.
-5. **장애 격리·보안·완전한 SEO 구조**: 단조 증가 주차 감지 캐시, 스키마 검증 후 캐시 교체, 원자적 임시 파일 저장, 엄격한 CSP 헤더, 명시적 상태 배너 및 정직한 HTTP 상태 코드(`200`, `400`, `404`, `503`), 그리고 색인 가능한 모든 라우트의 `<title>`, `<meta name="description">`, canonical, JSON-LD, 동적 `/og/glass.png` 100% 고유성을 자동 검증했습니다([`docs/url-check.json`](docs/url-check.json)).
+5. **장애 격리·보안·완전한 SEO 구조**: 단조 증가 주차 감지 캐시, 스키마 검증 후 캐시 교체, 원자적 임시 파일 저장, 엄격한 CSP 헤더, 명시적 상태 배너 및 정직한 HTTP 상태 코드(`200`, `400`, `404`, `503`), 그리고 활성 색인 라우트 전수의 `<title>`, `<meta name="description">`, canonical, JSON-LD, 실제 `/og/glass.png` PNG 바이트 고유성을 자동 검증했습니다([`docs/url-check.json`](docs/url-check.json)).
 
 ---
 
@@ -93,7 +95,7 @@ python server.py
 # http://127.0.0.1:8787 접속
 ```
 
-자동 회귀 테스트 실행(총 `22`개 테스트 — 분원 오매칭 차단, `13:30` 오후 검진 일관성, 만료 센터 무대체 `404`, KST 자정·연도 경계, 정직한 분모·언급수 무조작, `429`/`500`/`404`/타임아웃/빈 응답/손상 JSON/`IncompleteRead` 장애 주입, 동시성 단조 주차 캐시, AI 모델별 5시간 격차, 전국 집계, 다단계 RFC 5545 UTF-8 ICS 폴딩, 전 라우트 고유 SEO 태그, OG PNG, CSP, Python 3.10 AST 문법·비밀값 스캔):
+자동 회귀 테스트 실행(총 `25`개 테스트 — 분원 오매칭 차단, `13:30` 오후 검진·대장내시경 안전성, 만료 센터 무대체 `404`, KST 자정·연도 경계, 정직한 분모·언급수 무조작, `429`/`500`/`404`/타임아웃/빈 응답/손상 JSON/`IncompleteRead` 장애 주입, 동시성 단조 주차 캐시, AI 모델 1순위 보존 5시간 격차, 동일 주차 전국 집계, 다단계 RFC 5545 안정 UID UTF-8 ICS 폴딩, 활성 라우트 고유 SEO·OG PNG 바이트, CSP, Python 3.10 AST 문법·비밀값 스캔):
 
 ```bash
 python -m unittest discover -s tests -v

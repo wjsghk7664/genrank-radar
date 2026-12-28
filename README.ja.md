@@ -18,9 +18,11 @@
 | :---: | :---: | :---: |
 | ![モバイル初期画面 360x740](docs/screenshots/mobile-360x740-home.png) | ![モバイル水コップ 360x740](docs/screenshots/mobile-360x740-glass.png) | ![モバイル 4段階パス 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
 
-| デスクトップ夜間ワークスペース (`1440×900`) | デスクトップ全国16地域実測レポート (`1440×900`) |
+| デスクトップ夜間ワークスペース (`1440×900`・オフラインデモ) | デスクトップ `/nationwide` レポート (`1440×900`・オフラインデモ) |
 | :---: | :---: |
 | ![デスクトップ初期画面 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![デスクトップ全国レポート 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
+
+> *注：上記リポジトリ内のローカルキャプチャは `GENRANK_API_KEY` 未設定の江南オフラインデモ環境で撮影したものです。本番デプロイ（https://genrank-radar.onrender.com）では韓国全国 16 地域のライブデータを集計します。*
 
 ---
 
@@ -47,12 +49,12 @@
 
 1. **AI モデル別コップ水位比較 & ライブ回答 X-Ray（`/` · `/r/{region}` · `/m/{model_slug}`）**：昨日質問した AI（`GPT-6 Luna`、`Claude Haiku 5.5`、`Gemini 3.5 Flash-Lite`、`Google AI Overviews`、`Naver AI Briefing`、`Naver AI Tab`）をタップすると、その AI の 1 位病院の断水時刻に合わせてコップ内の水位が即座に上下し、**回答 X-Ray** が欠落フラグ（`断水時刻の未明記`、`服薬注意の未言及`）を GenRank 原文抜粋と並べて提示します。
 2. **触覚的な夜間水コップ時計（傾き・一口体験・ドラッグ・任意の水音）**：
-   - **自然重力に基づく液面物理**：水はコップの底に自然に溜まり、揺らめく SVG 曲線メニスカス（`#glass-wave-path`）、コップ外側の `+2h / +4h / +6h` 目盛り、アンバーの断水境界線で直感的に残余時間を示します。
+   - **自然重力に基づく液面物理**：`18:00`〜健診時刻の単一下端基準時間軸上でコップの底から水が溜まり、揺らめく SVG 曲線メニスカス（`#glass-wave-path`）とドラッグ座標に 1:1 一致するアンバーの断水境界線で直感的に残余時間を示します。
    - **`25 mL` 一口体験シミュレーター**：`한 모금 마셔보기 (-25mL)` を押すと残りの飲水許容量が一口ずつ実際に減り、波紋と任意オンの Web Audio API 水滴音（初期ミュート）が応答します。
    - **スマホ傾き & ドラッグ連動**：ユーザーが有効化した場合のみ `DeviceOrientationEvent`（スマホ）や横ドラッグ（PC）で水面が揺れ、縦ドラッグ／キーボードスライダーで `18:00` から健診時刻まで探索でき、断水境界通過時に短い触覚フィードバック（`navigator.vibrate`）を返します。`prefers-reduced-motion` に完全準拠。
 3. **全国 16 地域 × 6 AI モデル実測 & Tufte ヘアライン行列（`/nationwide` · `/api/nationwide` · `/m/{model_slug}` · `/q/{slug}` · `/evidence/{region}`）**：ライブ GenRank API v2 から全 16 地域を並列集計し、`status == "ok"` かつ非空テキストのみを有効分母として 4 区分（`water_specific`、`fasting_specific`、`generic`、`none`）で分類。PC・モバイル双方で根拠文を `<details class="mobile-excerpt">` により隠さず公開し、`GenRank.com` 原文へ直結します。
 4. **D-7 → D-3 → D-1 → D-Day 4 段階リターンパス & 一括 `.ics`（`/calendar/last-sip.ics?stages=1` · `/card`）**：健診 1 週間前から当日早朝まで再訪する明確な理由を提供 — **D-7** 抗血栓薬の主治医確認、**D-3** 大腸内視鏡の低残渣食切替、**D-1** 断水カウントダウン、**D-Day** 当日朝の血圧薬・糖尿病薬チェック — GenRank 週次データ更新検知（`savedWeekStart`）、予約単位のローカルチェックリスト、RFC 5545 UTC `Z` `<=75` オクテット UTF-8 折り返し `.ics` カレンダー、`noindex` / `private, no-store` の家族共有カード（存在しない病院リンクは別病院へすり替えず `404` を返却）を備えています。
-5. **耐障害性・セキュリティ・完全な SEO 設計**：単調増加週次キャッシュ、キャッシュ置換前のスキーマ検証、原子的テンポラリ書込、厳格な CSP ヘッダ、明確な障害バナーと正確な HTTP ステータス（`200`・`400`・`404`・`503`）、およびインデックス対象の全ルートにおける `<title>`・`<meta name="description">`・canonical・JSON-LD・動的 `/og/glass.png` の 100% 一意性を自動検証済み（[`docs/url-check.json`](docs/url-check.json)）。
+5. **耐障害性・セキュリティ・完全な SEO 設計**：単調増加週次キャッシュ、キャッシュ置換前のスキーマ検証、原子的テンポラリ書込、厳格な CSP ヘッダ、明確な障害バナーと正確な HTTP ステータス（`200`・`400`・`404`・`503`）、およびアクティブな全インデックス対象ルートにおける `<title>`・`<meta name="description">`・canonical・JSON-LD・実 `/og/glass.png` PNG バイトの 100% 一意性を自動検証済み（[`docs/url-check.json`](docs/url-check.json)）。
 
 ---
 
@@ -93,7 +95,7 @@ python server.py
 # http://127.0.0.1:8787 を開く
 ```
 
-自動回帰テスト一式を実行（全 `22` テスト — 分院誤照合防止、`13:30` 午後健診の一貫性、失効センターの無断代替禁止 `404`、KST 深夜・年越し境界、誠実な分母と捏造ゼロ、`429`/`500`/`404`/タイムアウト/空応答/不正 JSON/`IncompleteRead` 障害注入、並行単調週次キャッシュ、AI モデル別 5 時間格差、全国集計、多段階 RFC 5545 UTF-8 ICS 折り返し、全ルート固有 SEO タグ、OG PNG、CSP、Python 3.10 AST 構文・秘密値スキャン）：
+自動回帰テスト一式を実行（全 `25` テスト — 分院誤照合防止、`13:30` 午後健診・大腸内視鏡安全制御、失効センターの無断代替禁止 `404`、KST 深夜・年越し境界、誠実な分母と捏造ゼロ、`429`/`500`/`404`/タイムアウト/空応答/不正 JSON/`IncompleteRead` 障害注入、並行単調週次キャッシュ、1 位病院保持 AI モデル別 5 時間格差、同一週次全国集計、多段階 RFC 5545 安定 UID UTF-8 ICS 折り返し、アクティブ全ルート固有 SEO・OG PNG バイト、CSP、Python 3.10 AST 構文・秘密値スキャン）：
 
 ```bash
 python -m unittest discover -s tests -v

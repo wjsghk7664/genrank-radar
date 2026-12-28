@@ -338,17 +338,29 @@ def audit_question_responses(
             medication_count += 1
 
         resp_centers: list[str] = []
+        resp_slugs: list[str] = []
         raw_ents = resp.get("entities")
         if isinstance(raw_ents, list):
-            for ent in raw_ents:
+            ranked_ents: list[tuple[int, int, dict[str, Any]]] = []
+            for e_idx, ent in enumerate(raw_ents):
                 if not isinstance(ent, dict):
                     continue
                 ename = str(ent.get("name") or "").strip()
-                eslug = str(ent.get("slug") or "").strip()
-                eid = str(ent.get("id") or eslug or ename)
                 if not ename:
                     continue
+                try:
+                    rk_val = int(ent.get("rank") or 999)
+                except (TypeError, ValueError):
+                    rk_val = 999
+                ranked_ents.append((rk_val, e_idx, ent))
+            ranked_ents.sort(key=lambda item: (item[0], item[1]))
+
+            for rk_val, _, ent in ranked_ents:
+                ename = str(ent.get("name") or "").strip()
+                eslug = str(ent.get("slug") or "").strip()
+                eid = str(ent.get("id") or eslug or ename)
                 resp_centers.append(ename)
+                resp_slugs.append(eslug or ename)
                 rec = entity_records.setdefault(
                     eid,
                     {
@@ -363,12 +375,8 @@ def audit_question_responses(
                 rec["mentions"] += 1
                 if mname not in rec["models"]:
                     rec["models"].append(mname)
-                try:
-                    rk = int(ent.get("rank") or 999)
-                    if rk < rec["best_rank"]:
-                        rec["best_rank"] = rk
-                except (TypeError, ValueError):
-                    pass
+                if rk_val < rec["best_rank"]:
+                    rec["best_rank"] = rk_val
 
         response_audit_rows.append(
             {
@@ -383,11 +391,7 @@ def audit_question_responses(
                 "evidence_sentence": ev_sent,
                 "response_excerpt": re.sub(r"\s+", " ", rtext)[:360] + ("..." if len(rtext) > 360 else ""),
                 "mentioned_centers": resp_centers[:6],
-                "mentioned_slugs": [
-                    str(ent.get("slug") or ent.get("name") or "").strip()
-                    for ent in (raw_ents if isinstance(raw_ents, list) else [])
-                    if isinstance(ent, dict) and str(ent.get("name") or "").strip()
-                ][:6],
+                "mentioned_slugs": resp_slugs[:6],
             }
         )
 
@@ -533,9 +537,9 @@ def audit_question_responses(
                 if hit and hit not in matched_objs:
                     matched_objs.append(hit)
 
-        top_any = matched_objs[0] if matched_objs else None
-        top_timed = next((c for c in matched_objs if c.get("has_numeric_cutoff") and c.get("timing")), None)
-        chosen = top_timed or top_any
+        # Strictly respect each AI model's #1 ranked hospital; NEVER substitute rank #2 just for numbers.
+        chosen = matched_objs[0] if matched_objs else None
+        chosen_has_num = bool(chosen and chosen.get("has_numeric_cutoff") and chosen.get("timing"))
 
         missing_flags: list[str] = []
         if row.get("verdict_code") != "water_specific":
@@ -556,16 +560,16 @@ def audit_question_responses(
             "response_excerpt": row.get("response_excerpt", row.get("evidence_sentence", "")),
             "missing_flags": missing_flags,
             "mentioned_centers": m_names,
-            "top_center_name": top_any["name"] if top_any else (m_names[0] if m_names else ""),
+            "top_center_name": chosen["name"] if chosen else (m_names[0] if m_names else ""),
             "chosen_center_slug": chosen["slug"] if chosen else "",
-            "chosen_center_name": chosen["name"] if chosen else "",
-            "chosen_is_rank1": bool(top_any and chosen and top_any["slug"] == chosen["slug"]),
-            "has_numeric_cutoff": bool(top_timed is not None),
-            "timing": top_timed["timing"] if top_timed else None,
+            "chosen_center_name": chosen["name"] if chosen else (m_names[0] if m_names else ""),
+            "chosen_is_rank1": bool(chosen is not None),
+            "has_numeric_cutoff": chosen_has_num,
+            "timing": chosen["timing"] if chosen_has_num and chosen is not None else None,
             "local_model_url": f"/m/{urllib.parse.quote(row.get('model_slug') or slugify_model_name(row['model_name']), safe='-_')}",
         }
         model_water_splits.append(split_obj)
-        if top_timed is not None:
+        if chosen_has_num:
             timed_model_splits.append(split_obj)
 
     ai_model_spread: dict[str, Any] = {
@@ -642,30 +646,58 @@ def audit_nationwide_regions(
     *,
     exam_hour: int = 9,
     exam_minute: int = 0,
+    target_week: str = "",
 ) -> dict[str, Any]:
-    """Aggregate real live GenRank API v2 responses across all loaded Korean regions."""
+    """Aggregate real live GenRank API v2 responses ONLY across one consistent measurement week.
+
+    Regions carrying an older/mismatched week_start are isolated into `lagged_regions` so
+    headline nationwide totals never mix two different weekly snapshots together.
+    """
     region_name_map = {r["slug"]: r["name_ko"] for r in FEATURED_REGIONS}
     region_order = [r["slug"] for r in FEATURED_REGIONS]
-
-    tot_resp = tot_elig = tot_excl = 0
-    tot_water = tot_fast = tot_gen = tot_none = tot_med = 0
-    week_start = ""
-    region_summaries: list[dict[str, Any]] = []
-    model_buckets: dict[str, dict[str, Any]] = {}
-    unique_center_urls: list[dict[str, str]] = []
-    seen_center_urls: set[str] = set()
 
     ordered_slugs = [s for s in region_order if s in region_results_map] + [
         s for s in sorted(region_results_map.keys()) if s not in region_order
     ]
 
+    per_region_audits: list[tuple[str, str, dict[str, Any]]] = []
+    observed_weeks: list[str] = []
     for rslug in ordered_slugs:
         raw = region_results_map[rslug]
         rko = region_name_map.get(rslug, rslug)
         a = audit_question_responses(raw, region_slug=rslug, region_name_ko=rko, exam_hour=exam_hour, exam_minute=exam_minute)
+        per_region_audits.append((rslug, rko, a))
+        if a["week_start"]:
+            observed_weeks.append(a["week_start"])
+
+    if target_week and target_week in observed_weeks:
+        week_start = target_week
+    elif observed_weeks:
+        week_start = max(observed_weeks)
+    else:
+        week_start = target_week
+
+    tot_resp = tot_elig = tot_excl = 0
+    tot_water = tot_fast = tot_gen = tot_none = tot_med = 0
+    region_summaries: list[dict[str, Any]] = []
+    lagged_regions: list[dict[str, Any]] = []
+    model_buckets: dict[str, dict[str, Any]] = {}
+    unique_center_urls: list[dict[str, str]] = []
+    seen_center_urls: set[str] = set()
+
+    for rslug, rko, a in per_region_audits:
         st = a["stats"]
-        if a["week_start"] and (not week_start or a["week_start"] > week_start):
-            week_start = a["week_start"]
+        if week_start and a["week_start"] and a["week_start"] != week_start:
+            lagged_regions.append(
+                {
+                    "region_slug": rslug,
+                    "region_name_ko": rko,
+                    "week_start": a["week_start"],
+                    "eligible_responses": st["eligible_responses"],
+                    "question_slug": a["question_slug"],
+                }
+            )
+            continue
 
         tot_resp += st["total_responses"]
         tot_elig += st["eligible_responses"]
@@ -681,6 +713,7 @@ def audit_nationwide_regions(
                 "region_slug": rslug,
                 "region_name_ko": rko,
                 "question_slug": a["question_slug"],
+                "week_start": a["week_start"],
                 "eligible_responses": st["eligible_responses"],
                 "water_specific_count": st["water_specific_count"],
                 "fasting_specific_count": st["fasting_specific_count"],
@@ -695,7 +728,7 @@ def audit_nationwide_regions(
             }
         )
 
-        for c in a["centers"]:
+        for c in a["centers"][:12]:
             lu = c["local_url"]
             if lu not in seen_center_urls:
                 seen_center_urls.add(lu)
@@ -768,6 +801,7 @@ def audit_nationwide_regions(
         "iso_week": week_start_to_iso_label(week_start),
         "classification_version": CLASSIFICATION_VERSION,
         "regions_count": len(region_summaries),
+        "lagged_regions": lagged_regions,
         "stats": {
             "total_responses": tot_resp,
             "eligible_responses": tot_elig,
@@ -837,8 +871,9 @@ def build_last_sip_ics(
     genrank_url: str,
     week_start: str,
     include_prep_stages: bool = False,
+    prep_profile: str = "basic",
 ) -> str:
-    """Generate RFC 5545 compliant .ics with UTC 'Z' times, UTF-8 line folding, and merged cutoffs."""
+    """Generate RFC 5545 compliant .ics with stable semantic UIDs, UTC 'Z' times, and UTF-8 line folding."""
     prev_day = exam_date - dt.timedelta(days=1)
     now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -849,60 +884,80 @@ def build_last_sip_ics(
         return local_dt.astimezone(dt.timezone.utc)
 
     wk_note = week_start or "측정 주 미확인"
-    events: list[tuple[str, dt.datetime, str]] = []
+    off_line = (
+        f"공식 안내문: {official_url}"
+        if (official_url or "").strip()
+        else "공식 안내문: 예약 병원의 공식 안내문을 직접 확인하세요"
+    )
+    is_colon = (prep_profile or "basic").strip().lower() == "colon"
+    eff_dinner = None if is_colon else dinner_axis_min
+    eff_water = None if is_colon else water_axis_min
+
+    events: list[tuple[str, str, dt.datetime, str]] = []
 
     if include_prep_stages:
         d7_day = exam_date - dt.timedelta(days=7)
         d7_utc = dt.datetime(d7_day.year, d7_day.month, d7_day.day, 10, 0, 0, tzinfo=KST).astimezone(dt.timezone.utc)
         events.append(
             (
+                "d7-meds",
                 f"[D-7 복용약 확인] {center_name} 검진 일주일 전",
                 d7_utc,
-                f"아스피린·와파린·항혈전제·당뇨약 복용 여부를 처방 의료진과 예약 병원에 확인하세요. 임의로 중단하지 마세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+                f"아스피린·와파린·항혈전제·혈압약·당뇨약·인슐린 복용 여부를 처방 의료진과 예약 병원에 확인하세요. 임의로 중단하거나 변경하지 마세요.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
             )
         )
         d3_day = exam_date - dt.timedelta(days=3)
         d3_utc = dt.datetime(d3_day.year, d3_day.month, d3_day.day, 9, 0, 0, tzinfo=KST).astimezone(dt.timezone.utc)
         events.append(
             (
+                "d3-colon-diet",
                 f"[D-3 식단 점검] {center_name} 대장내시경 식이 확인",
                 d3_utc,
-                f"대장내시경 포함 시 씨 있는 과일·해조류·잡곡류 섭취를 중단하고 병원 안내문을 확인하세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+                f"대장내시경 포함 시 씨 있는 과일·해조류·잡곡류 섭취를 중단하고 예약 병원의 대장내시경 전용 안내문(장정결제·금식 시각)을 확인하세요.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
             )
         )
 
-    if dinner_axis_min is not None and water_axis_min is not None and dinner_axis_min == water_axis_min:
+    if eff_dinner is not None and eff_water is not None and eff_dinner == eff_water:
         events.append(
             (
+                "d1-fasting",
                 f"[마지막 한 모금] 저녁 식사·물 마감 — {center_name}",
-                _axis_min_to_utc(water_axis_min),
-                f"공식 안내문 기준 저녁 식사 및 물 마감 시각입니다. 예약 병원의 안내문이 우선하며 약 복용은 임의로 변경하지 마세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+                _axis_min_to_utc(eff_water),
+                f"공식 안내문 기준 저녁 식사 및 물 마감 시각입니다. 예약 병원의 안내문이 우선하며 약 복용은 임의로 변경하지 마세요.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
             )
         )
     else:
-        if dinner_axis_min is not None:
+        if eff_dinner is not None:
             events.append(
                 (
+                    "d1-dinner",
                     f"[마지막 한 모금] 저녁 식사 마감 — {center_name}",
-                    _axis_min_to_utc(dinner_axis_min),
-                    f"공식 안내문 기준 저녁 식사 마감 시각입니다. 예약 병원의 안내문이 우선합니다.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+                    _axis_min_to_utc(eff_dinner),
+                    f"공식 안내문 기준 저녁 식사 마감 시각입니다. 예약 병원의 안내문이 우선합니다.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
                 )
             )
-        if water_axis_min is not None:
+        if eff_water is not None:
             events.append(
                 (
+                    "d1-water",
                     f"[마지막 한 모금] 물 섭취 마감 — {center_name}",
-                    _axis_min_to_utc(water_axis_min),
-                    f"공식 안내문 기준 물·껌·담배 금식 시작 시각입니다. 약 복용은 임의로 변경하지 말고 예약 병원에 확인하세요.\n공식 안내문: {official_url}\nGenRank 원본: {genrank_url}",
+                    _axis_min_to_utc(eff_water),
+                    f"공식 안내문 기준 물·껌·담배 금식 시작 시각입니다. 약 복용은 임의로 변경하지 말고 처방 의료진과 예약 병원에 확인하세요.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
                 )
             )
 
     exam_utc = dt.datetime(exam_date.year, exam_date.month, exam_date.day, exam_hour, exam_minute, 0, tzinfo=KST).astimezone(dt.timezone.utc)
+    colon_note = (
+        "\n대장내시경 포함 예약: 장정결제 복용 및 금식 시각은 일반 검진 기준과 다르므로 예약 병원의 대장내시경 공식 안내문을 반드시 따르세요."
+        if is_colon
+        else ""
+    )
     events.append(
         (
+            "d0-exam",
             f"[건강검진 예약] {center_name} ({region_name_ko})",
             exam_utc,
-            f"신분증·문진표·안경(렌즈 대신) 확인 · 수면내시경 시 자가운전 금지.\n예약 병원의 안내문이 우선합니다.\n출처: GenRank.com (측정 주: {wk_note})",
+            f"신분증·문진표·안경(렌즈 대신) 확인 · 수면내시경 시 자가운전 금지.{colon_note}\n예약 병원의 안내문이 우선하며 복용 약물은 임의로 변경하지 마세요.\n{off_line}\n출처: GenRank.com (측정 주: {wk_note}, {genrank_url})",
         )
     )
 
@@ -913,9 +968,10 @@ def build_last_sip_ics(
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
     ]
-    for idx, (summary, start_utc, desc) in enumerate(events, start=1):
+    for event_key, summary, start_utc, desc in events:
         end_utc = start_utc + dt.timedelta(minutes=15)
-        uid = hashlib.sha256(f"{center_name}:{start_utc.isoformat()}:{idx}".encode("utf-8")).hexdigest()[:16] + "@last-sip"
+        uid_seed = f"{center_name}|{exam_date.isoformat()}|{exam_hour:02d}:{exam_minute:02d}|{event_key}"
+        uid = hashlib.sha256(uid_seed.encode("utf-8")).hexdigest()[:16] + "@last-sip"
         raw_lines.extend(
             [
                 "BEGIN:VEVENT",
