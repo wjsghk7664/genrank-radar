@@ -699,6 +699,7 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertIn("임의로 중단·변경하지 말고", html_home)
 
         # P0-2: /card?prep=colon and /calendar/last-sip.ics?prep=colon MUST NOT emit regular dinner/water cutoffs
+        # AND back-link to /r/ plus /e/?prep=colon MUST preserve colonoscopy safety and hide regular 21:00 quote!
         snuh_slug = urllib.parse.quote("서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam")
         c_card, _, b_card = self._get(
             f"/card?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&prep=colon"
@@ -707,6 +708,24 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         h_card = b_card.decode("utf-8")
         self.assertIn("대장내시경 별도 안내 확인 필요", h_card)
         self.assertNotIn("저녁 식사는", h_card)
+        self.assertIn("prep=colon", h_card)
+
+        c_reg_c, _, b_reg_c = self._get(
+            f"/r/seoul-gangnam?center={snuh_slug}&time=09:00&date=2027-01-10&prep=colon"
+        )
+        self.assertEqual(c_reg_c, 200)
+        h_reg_c = b_reg_c.decode("utf-8")
+        self.assertIn("대장내시경 별도 안내 확인 필요", h_reg_c)
+        self.assertNotIn("검진 12시간 전부터 금식", h_reg_c)
+
+        c_det_c, _, b_det_c = self._get(
+            f"/e/seoul-gangnam/{snuh_slug}?time=09:00&date=2027-01-10&prep=colon"
+        )
+        self.assertEqual(c_det_c, 200)
+        h_det_c = b_det_c.decode("utf-8")
+        self.assertIn("대장내시경 포함 예약", h_det_c)
+        self.assertNotIn("검진 12시간 전부터 금식", h_det_c)
+        self.assertIn("prep=colon", h_det_c)
 
         c_ics, _, b_ics = self._get(
             f"/calendar/last-sip.ics?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&prep=colon&stages=1"
@@ -750,13 +769,70 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertFalse(sp0["has_numeric_cutoff"])
         self.assertIsNone(sp0["timing"])
 
-        # P1-3: Different week_start across regions MUST be isolated into lagged_regions (never mixed!)
+        # P1-1b: Even when a model's rank-1 hospital falls outside top-12 centers, NEVER promote rank-2!
+        raw_13_rank = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": f"m{i}", "name": f"M{i}"} for i in range(1, 7)],
+            "responses": [
+                {
+                    "model_id": f"m{i}",
+                    "status": "ok",
+                    "response_text": "강남 센터 추천",
+                    "entities": [
+                        {"id": f"pop{j}", "slug": f"pop-{j}-seoul-gangnam", "name": f"인기센터 {j}", "rank": j}
+                        for j in range(1, 12)
+                    ]
+                    + [
+                        {
+                            "id": "e2",
+                            "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam",
+                            "name": "서울대학교병원 헬스케어시스템 강남센터",
+                            "rank": 12,
+                        }
+                    ],
+                }
+                for i in range(1, 6)
+            ]
+            + [
+                {
+                    "model_id": "m6",
+                    "status": "ok",
+                    "response_text": "강남세브란스 1순위, 서울대 2순위",
+                    "entities": [
+                        {
+                            "id": "e4",
+                            "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam",
+                            "name": "강남세브란스병원 헬스체크업(건강증진센터)",
+                            "rank": 1,
+                        },
+                        {
+                            "id": "e2",
+                            "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam",
+                            "name": "서울대학교병원 헬스케어시스템 강남센터",
+                            "rank": 2,
+                        },
+                    ],
+                }
+            ],
+        }
+        a_13r = audit_question_responses(raw_13_rank, "seoul-gangnam", "강남", exam_hour=13, exam_minute=30)
+        sp_m6 = next(s for s in a_13r["model_water_splits"] if s["model_id"] == "m6")
+        self.assertIn("강남세브란스", sp_m6["chosen_center_name"])
+        self.assertEqual(sp_m6["chosen_center_slug"], "")
+        self.assertFalse(sp_m6["has_numeric_cutoff"])
+        self.assertIsNone(sp_m6["timing"])
+
+        # P1-3: Different OR missing week_start across regions MUST be isolated into lagged_regions (never mixed!)
         raw_old = dict(raw_pm, week_start="2026-12-20")
-        nw = audit_nationwide_regions({"seoul-gangnam": raw_pm, "busan": raw_old})
+        raw_missing_wk = {k: v for k, v in raw_pm.items() if k != "week_start"}
+        nw = audit_nationwide_regions({"seoul-gangnam": raw_pm, "busan": raw_old, "daegu": raw_missing_wk})
         self.assertEqual(nw["week_start"], "2026-12-27")
         self.assertEqual(nw["regions_count"], 1)
-        self.assertEqual(len(nw["lagged_regions"]), 1)
-        self.assertEqual(nw["lagged_regions"][0]["region_slug"], "busan")
+        self.assertEqual(len(nw["lagged_regions"]), 2)
+        lag_map = {lr["region_slug"]: lr["week_start"] for lr in nw["lagged_regions"]}
+        self.assertEqual(lag_map["busan"], "2026-12-20")
+        self.assertEqual(lag_map["daegu"], "측정 주 미확인")
         self.assertEqual(nw["stats"]["eligible_responses"], 1)
 
         # P1-5: Unverified hospital .ics MUST NOT label GenRank URL as "공식 안내문"

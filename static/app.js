@@ -286,8 +286,9 @@
     const modelSplits = Array.isArray(boot.model_water_splits) ? boot.model_water_splits : [];
     let activeModelId = modelSplits.length ? modelSplits[0].model_id : "";
     let comparingAiPreview = false;
+    let savedBookingSlug = "";
     let savedWeekStart = "";
-    let activePrepProfile = "basic";
+    let activePrepProfile = String(boot.prep_profile || "basic").toLowerCase();
     let sipsTaken = 0;
     const MAX_SIPS = 10;
     let soundEnabled = false;
@@ -301,15 +302,21 @@
     // AND the saved hospital still exists in this week's live regional list!
     // Never copy a vanished hospital's date/time onto a different default hospital.
     const urlParams = new URLSearchParams(window.location.search);
+    const savedBookingInitial = safeReadStorageObject(bookingKey);
+    if (typeof savedBookingInitial.centerSlug === "string" && savedBookingInitial.centerSlug.length > 0) {
+      const initMatch = centers.find(function (c) { return c.slug === savedBookingInitial.centerSlug; });
+      if (initMatch) savedBookingSlug = initMatch.slug;
+    }
     let droppedSavedCenterName = "";
     if (!boot.has_explicit_query_center && !urlParams.has("time") && !urlParams.has("date")) {
-      const savedBooking = safeReadStorageObject(bookingKey);
+      const savedBooking = savedBookingInitial;
       if (typeof savedBooking.centerSlug === "string" && savedBooking.centerSlug.length > 0) {
         const matched = centers.find(function (c) { return c.slug === savedBooking.centerSlug; });
         const validTime = typeof savedBooking.examTimeHhmm === "string" && /^\d{2}:\d{2}$/.test(savedBooking.examTimeHhmm);
         const validDate = typeof savedBooking.examDateIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(savedBooking.examDateIso);
         if (matched && validTime && validDate) {
           activeSlug = matched.slug;
+          savedBookingSlug = matched.slug;
           examTimeHhmm = savedBooking.examTimeHhmm;
           examDateIso = savedBooking.examDateIso;
           examDateExplicit = true;
@@ -317,7 +324,7 @@
           if (typeof savedBooking.savedWeekStart === "string") {
             savedWeekStart = savedBooking.savedWeekStart;
           }
-          if (typeof savedBooking.prepProfile === "string") {
+          if (!urlParams.has("prep") && typeof savedBooking.prepProfile === "string") {
             activePrepProfile = savedBooking.prepProfile;
           }
         } else {
@@ -364,6 +371,7 @@
 
     function persistBooking() {
       const c = getActiveCenter();
+      savedBookingSlug = activeSlug;
       safeWriteStorageObject(bookingKey, {
         centerSlug: activeSlug,
         centerName: c ? c.name : activeSlug,
@@ -634,6 +642,7 @@
       }
 
       const pastCutoff = activeAxisMin >= waterCut;
+      if (pastCutoff) sipsTaken = 0;
       if (dragging && pastCutoff !== wasPastCutoff) {
         vibrateBrief();
       }
@@ -883,9 +892,17 @@
         }
       }
 
-      // 5) Update bottom hospital comparison list + propagate time/date into /e/ and topbar links
-      const qs = "?time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso);
-      const topQs = "?center=" + encodeURIComponent(activeSlug) + "&time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso);
+      // 5) Update bottom hospital comparison list + propagate time/date/prep into /e/ and topbar links
+      // Never leak an AI-preview hospital into topbar links (preserve savedBookingSlug when comparing!).
+      const prepPart = activePrepProfile === "colon" ? "&prep=colon" : "";
+      const qs = "?time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso) + prepPart;
+      const navCenterSlug = comparingAiPreview ? savedBookingSlug : activeSlug;
+      const topQs =
+        "?" +
+        (navCenterSlug ? "center=" + encodeURIComponent(navCenterSlug) + "&" : "") +
+        "time=" + encodeURIComponent(examTimeHhmm) +
+        "&date=" + encodeURIComponent(examDateIso) +
+        prepPart;
       document.querySelectorAll(".topbar-links a[href*='#']").forEach(function (a) {
         const href = a.getAttribute("href") || "";
         const hashIdx = href.indexOf("#");
@@ -959,7 +976,12 @@
         badgesEl.appendChild(makeLink("GenRank 센터 원본 ↗", c.genrank_url, true));
       }
 
-      if (quoteText) quoteText.textContent = c.official_quote;
+      if (quoteText) {
+        quoteText.textContent =
+          res.ruleType === "colonoscopy"
+            ? "대장내시경 포함 시 장정결제 복용 및 금식·물 마감 시각은 일반 건강검진 기준과 크게 다르므로, 예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
+            : c.official_quote;
+      }
       if (quoteFooter) {
         clearNode(quoteFooter);
         if (c.official_url) {

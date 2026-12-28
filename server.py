@@ -433,6 +433,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         if path in ("/", ""):
             try:
                 hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+                prep_profile = self._parse_prep_profile(params)
             except ValueError as exc:
                 self._send_html(
                     render_error_page(
@@ -482,6 +483,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 is_home=True,
                 nationwide=nw_audit,
                 nationwide_diag=nw_diag,
+                prep_profile=prep_profile,
             )
             st = HTTPStatus.OK if audit is not None else self._http_status_for_diag(diag)
             self._send_html(html_out, status=st, cache_control="public, max-age=120" if st == HTTPStatus.OK else "no-store")
@@ -569,6 +571,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 return
             try:
                 hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+                prep_profile = self._parse_prep_profile(params)
             except ValueError as exc:
                 self._send_html(
                     render_error_page(
@@ -611,6 +614,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 region_name_ko=region_ko,
                 selected_center_slug=req_center,
                 is_home=False,
+                prep_profile=prep_profile,
             )
             st = HTTPStatus.OK if audit is not None else self._http_status_for_diag(diag)
             self._send_html(html_out, status=st, cache_control="public, max-age=120" if st == HTTPStatus.OK else "no-store")
@@ -620,6 +624,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         if len(parts) == 3 and parts[0] == "e":
             try:
                 hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+                prep_profile = self._parse_prep_profile(params)
             except ValueError as exc:
                 self._send_html(
                     render_error_page(
@@ -648,7 +653,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 self._send_html(html_out, status=st if st != HTTPStatus.OK else HTTPStatus.NOT_FOUND, cache_control="no-store")
                 return
             html_out = render_center_detail_page(
-                base_url=base_url, audit=audit, diag=diag, center_slug=parts[2]
+                base_url=base_url, audit=audit, diag=diag, center_slug=parts[2], prep_profile=prep_profile
             )
             if html_out is None:
                 self._send_html(

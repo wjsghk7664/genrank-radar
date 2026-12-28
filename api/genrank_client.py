@@ -561,12 +561,17 @@ class GenRankClient:
                 "error_message": "전국 지역 GenRank 응답을 불러오지 못했습니다.",
             }
 
-        observed_weeks = {
+        raw_weeks = [
             str(d.get("week_start") or (d.get("meta") or {}).get("week_start") or "").strip()
             for d in loaded.values()
-        }
-        observed_weeks.discard("")
-        if len(observed_weeks) > 1 or (latest_week and observed_weeks and observed_weeks != {latest_week}):
+        ]
+        observed_weeks = {w for w in raw_weeks if w}
+        has_missing_week = any(not w for w in raw_weeks)
+        if (
+            len(observed_weeks) > 1
+            or (latest_week and observed_weeks and observed_weeks != {latest_week})
+            or (has_missing_week and (bool(latest_week) or bool(observed_weeks)))
+        ):
             any_stale = True
 
         state = "stale" if any_stale else "live"

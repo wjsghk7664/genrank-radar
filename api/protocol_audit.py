@@ -526,19 +526,15 @@ def audit_question_responses(
             continue
         m_slugs = row.get("mentioned_slugs") or []
         m_names = row.get("mentioned_centers") or []
-        matched_objs: list[dict[str, Any]] = []
-        for s_val, n_val in zip(m_slugs, m_names):
-            hit = center_by_slug.get(s_val.lower()) or center_by_name.get(n_val.lower())
-            if hit and hit not in matched_objs:
-                matched_objs.append(hit)
-        if not matched_objs:
-            for n_val in m_names:
-                hit = center_by_name.get(n_val.lower())
-                if hit and hit not in matched_objs:
-                    matched_objs.append(hit)
 
-        # Strictly respect each AI model's #1 ranked hospital; NEVER substitute rank #2 just for numbers.
-        chosen = matched_objs[0] if matched_objs else None
+        # Strictly inspect ONLY rank #1 (index 0 of rank-sorted response entities);
+        # NEVER fall through to rank #2 even if rank #1 fell outside the top-12 center list.
+        first_slug = m_slugs[0] if m_slugs else ""
+        first_name = m_names[0] if m_names else ""
+        chosen = (
+            (center_by_slug.get(first_slug.lower()) if first_slug else None)
+            or (center_by_name.get(first_name.lower()) if first_name else None)
+        )
         chosen_has_num = bool(chosen and chosen.get("has_numeric_cutoff") and chosen.get("timing"))
 
         missing_flags: list[str] = []
@@ -560,10 +556,10 @@ def audit_question_responses(
             "response_excerpt": row.get("response_excerpt", row.get("evidence_sentence", "")),
             "missing_flags": missing_flags,
             "mentioned_centers": m_names,
-            "top_center_name": chosen["name"] if chosen else (m_names[0] if m_names else ""),
+            "top_center_name": chosen["name"] if chosen else first_name,
             "chosen_center_slug": chosen["slug"] if chosen else "",
-            "chosen_center_name": chosen["name"] if chosen else (m_names[0] if m_names else ""),
-            "chosen_is_rank1": bool(chosen is not None),
+            "chosen_center_name": chosen["name"] if chosen else first_name,
+            "chosen_is_rank1": bool(first_name or chosen),
             "has_numeric_cutoff": chosen_has_num,
             "timing": chosen["timing"] if chosen_has_num and chosen is not None else None,
             "local_model_url": f"/m/{urllib.parse.quote(row.get('model_slug') or slugify_model_name(row['model_name']), safe='-_')}",
@@ -687,12 +683,12 @@ def audit_nationwide_regions(
 
     for rslug, rko, a in per_region_audits:
         st = a["stats"]
-        if week_start and a["week_start"] and a["week_start"] != week_start:
+        if week_start and a["week_start"] != week_start:
             lagged_regions.append(
                 {
                     "region_slug": rslug,
                     "region_name_ko": rko,
-                    "week_start": a["week_start"],
+                    "week_start": a["week_start"] or "측정 주 미확인",
                     "eligible_responses": st["eligible_responses"],
                     "question_slug": a["question_slug"],
                 }

@@ -351,6 +351,7 @@ def render_region_or_home_page(
     is_home: bool = True,
     nationwide: dict[str, Any] | None = None,
     nationwide_diag: dict[str, Any] | None = None,
+    prep_profile: str = "basic",
 ) -> str:
     """Render the immediate nightstand glass stage + live GenRank evidence + regional comparison."""
     week_start = str((audit or {}).get("week_start") or diag.get("week_start") or "").strip()
@@ -580,15 +581,46 @@ def render_region_or_home_page(
             f'data-exam-time="{t_str}" aria-pressed="{"true" if is_sel else "false"}">{_e(lbl)}</button>'
         )
 
-    appt_qs = urllib.parse.urlencode({"time": exam_time_hhmm, "date": exam_date_iso})
-    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
-        {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    is_colon = (prep_profile or "basic").strip().lower() == "colon"
+    appt_q: dict[str, str] = {"time": exam_time_hhmm, "date": exam_date_iso}
+    ics_q: dict[str, str] = {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    if is_colon:
+        appt_q["prep"] = "colon"
+        ics_q["prep"] = "colon"
+    appt_qs = urllib.parse.urlencode(appt_q)
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(ics_q)
+    share_card_url = f"{base_url.rstrip('/')}/card?" + urllib.parse.urlencode(ics_q)
+    colon_quote_text = (
+        "대장내시경 포함 시 장정결제 복용 및 금식·물 마감 시각은 일반 건강검진 기준과 크게 다르므로, "
+        "예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
     )
-    share_card_url = f"{base_url.rstrip('/')}/card?" + urllib.parse.urlencode(
-        {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    active_quote_display = colon_quote_text if is_colon else active["official_quote"]
+    glass_ssr_center: dict[str, Any] | None = (
+        {"identity_verified": bool(active.get("identity_verified")), "has_numeric_cutoff": False, "timing": None}
+        if is_colon
+        else active
     )
 
-    if active["has_numeric_cutoff"] and active["timing"]:
+    if is_colon:
+        readout_main = "대장내시경 별도 안내 확인 필요"
+        readout_sub = "장정결제 복용 및 금식 기준은 일반 검진과 다르므로 예약 병원 대장내시경 안내문을 직접 확인하세요"
+        badge_html = '<span class="badge-conditional">대장내시경 포함 · 별도 지침 확인 필요</span>'
+        off_href = active["official_url"] or active["official_search_url"]
+        quote_footer = (
+            f'1차 출처: <a href="{_e(active["official_url"])}" target="_blank" rel="noopener">{_e(active["official_url"])}</a>'
+            if active.get("official_url")
+            else f'예약 병원 안내문 검색: <a href="{_e(active["official_search_url"])}" target="_blank" rel="noopener">{_e(active["name"])} 대장내시경 안내 찾기 ↗</a>'
+        )
+        timeline_html = f"""
+        <ul class="timeline-list" id="active-timeline">
+          <li class="is-water"><strong>대장내시경 별도 안내</strong><span>장정결제 복용·식이·물 마감 시각은 일반 검진 기준을 적용하지 않습니다. 예약 병원 안내문을 확인하세요.</span></li>
+          <li><strong>당일 아침</strong><span>혈압약·당뇨약·인슐린·항혈전제는 임의로 중단·변경하지 말고 처방 의료진과 예약 병원에 확인하세요.</span></li>
+          <li><strong>{_e(exam_time_ko)}</strong><span>검진 예약 ({_e(exam_date_iso)}) — 신분증·문진표 지참, 수면내시경 시 대중교통 이용</span></li>
+        </ul>
+        """
+        primary_action = f'<a class="btn-primary" id="official-guide-link" href="{_e(off_href)}" target="_blank" rel="noopener">병원 대장내시경 안내문 확인 ↗</a>'
+        official_btn = f'<a class="btn-outline" id="ics-download-link" href="{_e(ics_href)}">검진 예약 일정(.ics) 저장</a>'
+    elif active["has_numeric_cutoff"] and active["timing"]:
         tm = active["timing"]
         fast_h_txt = f"{tm['water_fast_hours']:.1f}".rstrip("0").rstrip(".")
         readout_main = f"물 마감 · {tm['water_label_ko']}"
@@ -726,7 +758,7 @@ def render_region_or_home_page(
       <div class="glass-workspace">
         <div class="glass-column">
           <div class="glass-touch-zone" id="glass-touch-zone" title="유리컵 수면을 위아래로 드래그하거나 기울여 남은 물 모금을 확인하세요">
-            {_render_glass_svg(active)}
+            {_render_glass_svg(glass_ssr_center)}
           </div>
           <div class="sip-controls" role="group" aria-label="유리컵 감각 체험 도구">
             <button type="button" class="sip-btn" id="sip-btn">한 모금 마셔보기 (-25mL)</button>
@@ -757,7 +789,7 @@ def render_region_or_home_page(
           {ai_xray_html}
 
           <blockquote class="official-quote" id="active-official-quote">
-            <span id="active-quote-text">{_e(active['official_quote'])}</span>
+            <span id="active-quote-text">{_e(active_quote_display)}</span>
             <footer id="active-quote-footer">{quote_footer}</footer>
           </blockquote>
 
@@ -933,6 +965,7 @@ def render_region_or_home_page(
         "exam_time_hhmm": exam_time_hhmm,
         "exam_date_iso": exam_date_iso,
         "exam_date_explicit": exam_date_explicit,
+        "prep_profile": prep_profile,
         "active_slug": active["slug"],
         "has_explicit_query_center": bool(selected_center_slug),
         "centers": centers,
@@ -963,6 +996,7 @@ def render_center_detail_page(
     audit: dict[str, Any],
     diag: dict[str, Any],
     center_slug: str,
+    prep_profile: str = "basic",
 ) -> str | None:
     norm = urllib.parse.unquote(center_slug).strip().lower()
     center = next(
@@ -980,13 +1014,28 @@ def render_center_detail_page(
     exam_time_hhmm = audit["exam_time_hhmm"]
     exam_time_ko = audit["exam_time_ko"]
     exam_date_iso = audit["exam_date_iso"]
+    is_colon = (prep_profile or "basic").strip().lower() == "colon"
 
-    back_qs = urllib.parse.urlencode({"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso})
-    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
-        {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
-    )
+    back_q: dict[str, str] = {"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    ics_q: dict[str, str] = {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    if is_colon:
+        back_q["prep"] = "colon"
+        ics_q["prep"] = "colon"
+    back_qs = urllib.parse.urlencode(back_q)
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(ics_q)
 
-    if center["has_numeric_cutoff"] and center["timing"]:
+    if is_colon:
+        summary_line = (
+            f"{exam_date_iso} {exam_time_ko} 대장내시경 포함 예약 — "
+            "장정결제 복용 및 금식·물 마감 시각은 일반 검진 기준과 다르므로 예약 병원의 대장내시경 공식 안내문을 직접 확인해 주세요."
+        )
+        off_link = f'<a class="btn-outline" href="{_e(center["official_url"] or center["official_search_url"])}" target="_blank" rel="noopener">병원 공식 안내문 확인 ↗</a>'
+        og_gap = f"COLONOSCOPY {exam_time_hhmm}"
+        detail_quote = (
+            "대장내시경 포함 시 장정결제 복용 및 금식·물 마감 시각은 일반 건강검진 기준과 다르므로, "
+            "예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
+        )
+    elif center["has_numeric_cutoff"] and center["timing"]:
         tm = center["timing"]
         summary_line = (
             f"{exam_date_iso} {exam_time_ko} 검진 기준 공식 물 마감은 {tm['water_label_ko']}, "
@@ -994,14 +1043,17 @@ def render_center_detail_page(
         )
         off_link = f'<a class="btn-outline" href="{_e(center["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 원문 ↗</a>'
         og_gap = f"LAST SIP {tm['water_fast_hours']:.1f}H AT {exam_time_hhmm}".replace(".0H", "H")
+        detail_quote = center["official_quote"]
     elif center["identity_verified"]:
         summary_line = f"{exam_date_iso} {exam_time_ko} 검진 기준: {center['period_summary']}. 정확한 마감 시각은 병원 공식 안내문에서 확인해 주세요."
         off_link = f'<a class="btn-outline" href="{_e(center["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 원문 ↗</a>'
         og_gap = f"CONDITIONAL {exam_time_hhmm}"
+        detail_quote = center["official_quote"]
     else:
         summary_line = "이 검진센터의 공식 물 마감 시각은 아직 1차 검증 전입니다. 확정 시각을 추정하지 않으니 예약 안내문을 직접 확인해 주세요."
         off_link = f'<a class="btn-outline" href="{_e(center["official_search_url"])}" target="_blank" rel="noopener">병원 공식 안내문 검색 ↗</a>'
         og_gap = "CHECK OFFICIAL GUIDE"
+        detail_quote = center["official_quote"]
 
     body_html = f"""
     <section class="stage-hero">
@@ -1021,7 +1073,7 @@ def render_center_detail_page(
       </div>
 
       <blockquote class="official-quote" style="margin-bottom:18px;">
-        {_e(center['official_quote'])}
+        {_e(detail_quote)}
         <footer>{('1차 원문: ' + _e(center['official_url'])) if center['official_url'] else '공식 안내문 직접 확인 필요'}</footer>
       </blockquote>
 
@@ -1331,10 +1383,12 @@ def render_personal_share_card(
         glass_center = center
 
     ics_q = {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    back_q = {"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
     if is_colon:
         ics_q["prep"] = "colon"
+        back_q["prep"] = "colon"
     ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(ics_q)
-    back_qs = urllib.parse.urlencode({"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso})
+    back_qs = urllib.parse.urlencode(back_q)
 
     body_html = f"""
     <section class="stage-hero">
