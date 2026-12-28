@@ -30,6 +30,8 @@ from api.last_sip_pages import (
     render_center_detail_page,
     render_error_page,
     render_evidence_page,
+    render_model_audit_page,
+    render_nationwide_page,
     render_personal_share_card,
     render_question_audit_page,
     render_region_or_home_page,
@@ -37,6 +39,7 @@ from api.last_sip_pages import (
 from api.og_png import render_glass_og_png
 from api.protocol_audit import (
     FEATURED_REGIONS,
+    audit_nationwide_regions,
     audit_question_responses,
     build_last_sip_ics,
     genrank_regional_question_url,
@@ -201,6 +204,21 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         )
         return audit, diag, region_ko
 
+    def _load_nationwide_audit(
+        self,
+        override_key: str | None,
+        exam_hour: int = 9,
+        exam_minute: int = 0,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        region_slugs = [r["slug"] for r in FEATURED_REGIONS]
+        raw_map, diag = self.server.client.get_nationwide_checkup_results(
+            region_slugs=region_slugs, override_key=override_key
+        )
+        if not raw_map:
+            return None, diag
+        nw = audit_nationwide_regions(raw_map, exam_hour=exam_hour, exam_minute=exam_minute)
+        return nw, diag
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -216,9 +234,10 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
 
         if path == "/sitemap.xml":
             audit, diag, _ = self._load_region_audit("seoul-gangnam", override_key)
-            week_start = str((audit or {}).get("week_start") or diag.get("week_start") or "").strip()
-            urls: list[str] = [f"{base_url}/"]
-            seen_u: set[str] = {f"{base_url}/"}
+            nw_audit, _ = self._load_nationwide_audit(override_key)
+            week_start = str((nw_audit or audit or {}).get("week_start") or diag.get("week_start") or "").strip()
+            urls: list[str] = [f"{base_url}/", f"{base_url}/nationwide"]
+            seen_u: set[str] = {f"{base_url}/", f"{base_url}/nationwide"}
 
             def _add_u(u: str) -> None:
                 if u not in seen_u:
@@ -230,6 +249,11 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 _add_u(f"{base_url}/r/{rs}")
                 _add_u(f"{base_url}/q/services-health-checkup--{rs}")
                 _add_u(f"{base_url}/evidence/{rs}")
+            if nw_audit:
+                for m_row in nw_audit.get("model_scoreboard", []):
+                    _add_u(f"{base_url}{m_row['local_url']}")
+                for cu in nw_audit.get("unique_center_urls", []):
+                    _add_u(f"{base_url}{cu['local_url']}")
             # Include live cached center detail URLs across all fetched regions
             for c_path in self.server.client.list_cached_center_urls():
                 _add_u(f"{base_url}{c_path}")
@@ -329,6 +353,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     return
 
             tm = center.get("timing") if center.get("has_numeric_cutoff") else None
+            include_stages = params.get("stages", ["0"])[0].strip().lower() in ("1", "true", "yes")
             ics_text = build_last_sip_ics(
                 center_name=center["name"],
                 region_name_ko=region_ko,
@@ -340,6 +365,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 official_url=center["official_url"] if center.get("official_url") else genrank_regional_question_url(region_slug),
                 genrank_url=center["genrank_url"],
                 week_start=audit.get("week_start", ""),
+                include_prep_stages=include_stages,
             )
             self._send_bytes(
                 ics_text.encode("utf-8"),
@@ -365,6 +391,14 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             return
 
         parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/") if p]
+
+        if path == "/api/nationwide":
+            nw_audit, nw_diag = self._load_nationwide_audit(override_key)
+            if nw_audit is None:
+                self._send_json({"ok": False, "diag": nw_diag}, status=self._http_status_for_diag(nw_diag))
+                return
+            self._send_json({"ok": True, "diag": nw_diag, "nationwide": nw_audit})
+            return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "evidence":
             if not _VALID_REGION_SLUG_RE.fullmatch(parts[2]):
@@ -416,6 +450,11 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     cache_control="no-store",
                 )
                 return
+            nw_audit, nw_diag = (
+                self._load_nationwide_audit(override_key, exam_hour=hh, exam_minute=mm)
+                if audit is not None
+                else (None, {})
+            )
             html_out = render_region_or_home_page(
                 base_url=base_url,
                 audit=audit,
@@ -424,9 +463,77 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                 region_name_ko=region_ko,
                 selected_center_slug=req_center,
                 is_home=True,
+                nationwide=nw_audit,
+                nationwide_diag=nw_diag,
             )
             st = HTTPStatus.OK if audit is not None else self._http_status_for_diag(diag)
             self._send_html(html_out, status=st, cache_control="public, max-age=120" if st == HTTPStatus.OK else "no-store")
+            return
+
+        # /nationwide — Full 16-Region × 6-AI-Model Live Empirical Discovery Page
+        if path == "/nationwide":
+            nw_audit, nw_diag = self._load_nationwide_audit(override_key)
+            if nw_audit is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="전국 집계를 불러오지 못했습니다",
+                        message=str(nw_diag.get("error_message") or "잠시 후 다시 시도해 주세요."),
+                        diag=nw_diag,
+                    ),
+                    status=self._http_status_for_diag(nw_diag),
+                    cache_control="no-store",
+                )
+                return
+            self._send_html(render_nationwide_page(base_url=base_url, nationwide=nw_audit, diag=nw_diag))
+            return
+
+        # /m/{model_slug} — Dedicated Per-AI-Model Nationwide Audit Page
+        if len(parts) == 2 and parts[0] == "m":
+            if not _VALID_REGION_SLUG_RE.fullmatch(parts[1]):
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="유효하지 않은 AI 모델 경로입니다",
+                        message="전국 AI 모델 비교 목록에서 원하는 모델을 선택해 주세요.",
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            nw_audit, nw_diag = self._load_nationwide_audit(override_key)
+            if nw_audit is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="AI 모델 집계를 불러오지 못했습니다",
+                        message=str(nw_diag.get("error_message") or "잠시 후 다시 시도해 주세요."),
+                        diag=nw_diag,
+                    ),
+                    status=self._http_status_for_diag(nw_diag),
+                    cache_control="no-store",
+                )
+                return
+            html_out = render_model_audit_page(
+                base_url=base_url, nationwide=nw_audit, diag=nw_diag, model_slug=parts[1]
+            )
+            if html_out is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="요청한 AI 모델을 이번 주 측정 목록에서 찾지 못했습니다",
+                        message="전국 집계 페이지에서 확인 가능한 AI 모델을 선택해 주세요.",
+                        diag=nw_diag,
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            self._send_html(html_out)
             return
 
         # /r/{region_slug}

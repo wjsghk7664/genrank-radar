@@ -592,6 +592,91 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
             for tok in forbidden:
                 self.assertNotIn(tok, txt, f"Forbidden token '{tok}' in {rel}")
 
+    def test_v4_nationwide_model_routes_and_unique_seo(self) -> None:
+        """v4: /nationwide, /api/nationwide, /m/{model_slug}, and /e/ MUST return 200 with unique title/meta/og."""
+        import re
+
+        c_nw, _, b_nw = self._get("/nationwide")
+        self.assertEqual(c_nw, 200)
+        h_nw = b_nw.decode("utf-8")
+        self.assertIn("출처: GenRank.com", h_nw)
+        self.assertIn("/m/", h_nw)
+
+        c_api, _, b_api = self._get("/api/nationwide")
+        self.assertEqual(c_api, 200)
+        j_api = json.loads(b_api.decode("utf-8"))
+        self.assertTrue(j_api["ok"])
+        models = j_api["nationwide"]["model_scoreboard"]
+        self.assertGreaterEqual(len(models), 4)
+
+        # Verify invalid /m/ slug returns 404
+        c_m404, _, _ = self._get("/m/nonexistent-ai-model")
+        self.assertEqual(c_m404, 404)
+
+        # Verify distinct <title>, <meta description>, and <og:image> across home, nationwide, region, question, evidence, models, centers
+        routes = [
+            "/",
+            "/nationwide",
+            "/r/seoul-gangnam",
+            "/q/services-health-checkup--seoul-gangnam",
+            "/evidence/seoul-gangnam",
+        ]
+        for m in models[:4]:
+            routes.append(m["local_url"])
+        for cu in j_api["nationwide"]["unique_center_urls"][:4]:
+            routes.append(cu["local_url"])
+
+        seen_titles: set[str] = set()
+        seen_descs: set[str] = set()
+        seen_ogs: set[str] = set()
+        for r in routes:
+            code, _, body = self._get(r)
+            self.assertEqual(code, 200, f"Route {r} returned {code}")
+            txt = body.decode("utf-8")
+            tm = re.search(r"<title>(.*?)</title>", txt)
+            dm = re.search(r'<meta name="description" content="(.*?)"', txt)
+            om = re.search(r'<meta property="og:image" content="(.*?)"', txt)
+            self.assertIsNotNone(tm, f"Missing <title> on {r}")
+            self.assertIsNotNone(dm, f"Missing description on {r}")
+            self.assertIsNotNone(om, f"Missing og:image on {r}")
+            assert tm is not None and dm is not None and om is not None
+            seen_titles.add(tm.group(1))
+            seen_descs.add(dm.group(1))
+            seen_ogs.add(om.group(1))
+        self.assertEqual(len(seen_titles), len(routes), "Duplicate <title> detected across distinct routes!")
+        self.assertEqual(len(seen_descs), len(routes), "Duplicate <meta description> detected across distinct routes!")
+        self.assertEqual(len(seen_ogs), len(routes), "Duplicate <og:image> detected across distinct routes!")
+
+    def test_v4_ai_model_water_split_and_nationwide_aggregation(self) -> None:
+        """v4: Per-AI-model water split MUST compute real hour spread directly from live GenRank model answers."""
+        from api.protocol_audit import audit_nationwide_regions
+
+        demo = GenRankClient(api_key="").get_demo_checkup_results()
+        audit = audit_question_responses(demo, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
+        splits = audit["model_water_splits"]
+        self.assertGreaterEqual(len(splits), 4)
+        self.assertTrue(audit["ai_model_spread"]["has_spread"])
+        self.assertEqual(audit["ai_model_spread"]["spread_hours"], 5.0)
+
+        nw = audit_nationwide_regions({"seoul-gangnam": demo})
+        self.assertEqual(nw["regions_count"], 1)
+        self.assertGreaterEqual(len(nw["model_scoreboard"]), 4)
+        self.assertGreater(nw["stats"]["eligible_responses"], 0)
+
+    def test_v4_multistage_ics_d7_d3_d1_d0(self) -> None:
+        """v4: ?stages=1 MUST add D-7 med check and D-3 diet check in UTC Z <= 75 UTF-8 octets."""
+        snuh_slug = urllib.parse.quote("서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam")
+        code, _, raw = self._get(
+            f"/calendar/last-sip.ics?region=seoul-gangnam&center={snuh_slug}&time=09:00&date=2027-01-10&stages=1"
+        )
+        self.assertEqual(code, 200)
+        ics_txt = raw.decode("utf-8")
+        self.assertEqual(ics_txt.count("BEGIN:VEVENT"), 5)  # D-7 + D-3 + dinner + water + exam
+        self.assertIn("D-7", ics_txt)
+        self.assertIn("D-3", ics_txt)
+        for line in ics_txt.split("\r\n"):
+            self.assertLessEqual(len(line.encode("utf-8")), 75)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

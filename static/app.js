@@ -114,13 +114,51 @@
     return Math.round((AXIS_START_MIN + ratio * span) / 5) * 5;
   }
 
-  function vibrateBrief() {
+  function vibrateBrief(pattern) {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
       try {
-        navigator.vibrate(25);
+        navigator.vibrate(pattern || 25);
       } catch {
         /* ignore */
       }
+    }
+  }
+
+  let audioCtx = null;
+  function playWaterTone(kind) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      if (kind === "cutoff") {
+        // Gentle low amber warning chime
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(330, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.09, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.start(now);
+        osc.stop(now + 0.3);
+      } else {
+        // Pure bedside water droplet sweep
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(kind === "refill" ? 420 : 620, now);
+        osc.frequency.exponentialRampToValueAtTime(kind === "refill" ? 760 : 380, now + 0.14);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.08, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        osc.start(now);
+        osc.stop(now + 0.19);
+      }
+    } catch {
+      /* ignore Web Audio restrictions */
     }
   }
 
@@ -236,6 +274,19 @@
     let examDateExplicit = Boolean(boot.exam_date_explicit);
     let restoredBooking = false;
 
+    const modelSplits = Array.isArray(boot.model_water_splits) ? boot.model_water_splits : [];
+    let activeModelId = modelSplits.length ? modelSplits[0].model_id : "";
+    let savedWeekStart = "";
+    let activePrepProfile = "basic";
+    let sipsTaken = 0;
+    const MAX_SIPS = 10;
+    let soundEnabled = false;
+    let tiltEnabled = false;
+    let tiltDegrees = 0;
+    let wavePhase = 0;
+    let currentWaterSurfaceY = SVG_TOP_Y;
+    let currentWaterVisible = true;
+
     // Restore saved appointment ATOMICALLY ONLY when no explicit URL query overrode it
     // AND the saved hospital still exists in this week's live regional list!
     // Never copy a vanished hospital's date/time onto a different default hospital.
@@ -253,6 +304,12 @@
           examDateIso = savedBooking.examDateIso;
           examDateExplicit = true;
           restoredBooking = true;
+          if (typeof savedBooking.savedWeekStart === "string") {
+            savedWeekStart = savedBooking.savedWeekStart;
+          }
+          if (typeof savedBooking.prepProfile === "string") {
+            activePrepProfile = savedBooking.prepProfile;
+          }
         } else {
           if (!matched) {
             droppedSavedCenterName = typeof savedBooking.centerName === "string" ? savedBooking.centerName : savedBooking.centerSlug;
@@ -280,11 +337,16 @@
     const hintEl = document.getElementById("glass-hint");
     const waterFill = document.getElementById("glass-water-fill");
     const waterSurface = document.getElementById("glass-water-surface");
+    const wavePath = document.getElementById("glass-wave-path");
     const fastingZone = document.getElementById("glass-fasting-zone");
     const cutoffLine = document.getElementById("glass-cutoff-line");
     const cursorLine = document.getElementById("glass-cursor-line");
     const insideTime = document.getElementById("glass-inside-time");
     const insideNote = document.getElementById("glass-inside-note");
+    const sipBtn = document.getElementById("sip-btn");
+    const soundBtn = document.getElementById("sound-toggle-btn");
+    const tiltBtn = document.getElementById("tilt-toggle-btn");
+    const sipCounter = document.getElementById("sip-counter");
 
     if (dateInput && examDateIso) {
       dateInput.value = examDateIso;
@@ -297,8 +359,117 @@
         centerName: c ? c.name : activeSlug,
         examTimeHhmm: examTimeHhmm,
         examDateIso: examDateIso,
+        prepProfile: activePrepProfile,
+        savedWeekStart: boot.week_start || "",
         updatedAt: new Date().toISOString(),
       });
+    }
+
+    function renderWaveGeometry() {
+      if (!wavePath) return;
+      if (!currentWaterVisible) {
+        wavePath.setAttribute("opacity", "0");
+        return;
+      }
+      const clampedTilt = Math.max(-22, Math.min(22, tiltDegrees));
+      const slope = clampedTilt * 0.48;
+      const yL = Math.max(SVG_TOP_Y - 6, Math.min(SVG_BOT_Y, currentWaterSurfaceY - slope));
+      const yR = Math.max(SVG_TOP_Y - 6, Math.min(SVG_BOT_Y, currentWaterSurfaceY + slope));
+      const amp = 2.4 + Math.abs(clampedTilt) * 0.12;
+      const midY = (yL + yR) * 0.5;
+      const c1y = (yL + midY) * 0.5 + Math.sin(wavePhase) * amp;
+      const c2y = (yR + midY) * 0.5 - Math.sin(wavePhase) * amp;
+      wavePath.setAttribute("opacity", "1");
+      wavePath.setAttribute(
+        "d",
+        "M34 " + yL.toFixed(1) + " Q72 " + c1y.toFixed(1) + " 110 " + midY.toFixed(1) +
+        " Q148 " + c2y.toFixed(1) + " 186 " + yR.toFixed(1)
+      );
+    }
+
+    function renderModelXray(modelSplit) {
+      if (!modelSplit) return;
+      const titleEl = document.getElementById("xray-model-title");
+      const linkEl = document.getElementById("xray-model-link");
+      const flagsEl = document.getElementById("xray-flags");
+      const excerptEl = document.getElementById("xray-excerpt");
+      const recEl = document.getElementById("xray-rec-line");
+      if (titleEl) titleEl.textContent = modelSplit.model_name + " 실제 응답 엑스레이";
+      if (linkEl && modelSplit.local_model_url) linkEl.setAttribute("href", modelSplit.local_model_url);
+      if (flagsEl) {
+        clearNode(flagsEl);
+        const flags = Array.isArray(modelSplit.missing_flags) ? modelSplit.missing_flags : [];
+        if (flags.length) {
+          flags.forEach(function (fl) {
+            const sp = document.createElement("span");
+            sp.className = "xray-flag";
+            sp.textContent = fl;
+            flagsEl.appendChild(sp);
+          });
+        } else {
+          const okSp = document.createElement("span");
+          okSp.className = "xray-flag is-ok";
+          okSp.textContent = "구체 시각 언급됨";
+          flagsEl.appendChild(okSp);
+        }
+      }
+      if (excerptEl) excerptEl.textContent = "“" + (modelSplit.response_excerpt || modelSplit.evidence_sentence || "") + "”";
+      if (recEl) {
+        const recs = Array.isArray(modelSplit.mentioned_centers) ? modelSplit.mentioned_centers.slice(0, 3) : [];
+        recEl.textContent = "추천 병원: " + (recs.length ? recs.join(", ") : "확인 필요");
+      }
+      document.querySelectorAll("#ai-model-bar .model-pill").forEach(function (btn) {
+        const isAct = btn.getAttribute("data-model-id") === modelSplit.model_id;
+        btn.classList.toggle("active", isAct);
+        btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+      });
+    }
+
+    function updateReturnPassStages() {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(examDateIso || ""));
+      let activeStage = "d1";
+      if (m) {
+        const nowMs = Date.now();
+        const examDayStartMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0) - 9 * 3600000;
+        const diffDays = Math.ceil((examDayStartMs - nowMs) / (24 * 3600000));
+        if (diffDays <= 0) activeStage = "d0";
+        else if (diffDays === 1) activeStage = "d1";
+        else if (diffDays <= 3) activeStage = "d3";
+        else activeStage = "d7";
+      }
+      document.querySelectorAll("#pass-stage-grid .pass-step").forEach(function (el) {
+        const st = el.getAttribute("data-stage");
+        el.classList.toggle("is-current", st === activeStage);
+        const isPrio =
+          (activePrepProfile === "colon" && st === "d3") ||
+          (activePrepProfile === "meds" && (st === "d7" || st === "d0"));
+        el.classList.toggle("is-priority", isPrio);
+      });
+      document.querySelectorAll("[data-prep-profile]").forEach(function (btn) {
+        const sel = btn.getAttribute("data-prep-profile") === activePrepProfile;
+        btn.classList.toggle("active", sel);
+        btn.setAttribute("aria-pressed", sel ? "true" : "false");
+      });
+      const wkPill = document.getElementById("week-watch-pill");
+      if (wkPill) {
+        if (savedWeekStart && boot.week_start && savedWeekStart !== boot.week_start) {
+          wkPill.textContent = "GenRank 주간 데이터 갱신됨 (" + savedWeekStart + " → " + boot.week_start + ")";
+        } else {
+          wkPill.textContent = "저장 시 " + (boot.week_label_ko || "실시간 측정 주") + " 기준 변동 감시";
+        }
+      }
+      const fullIcs = document.getElementById("ics-full-stages-link");
+      if (fullIcs) {
+        const c = getActiveCenter();
+        fullIcs.setAttribute(
+          "href",
+          "/calendar/last-sip.ics?region=" + encodeURIComponent(boot.region_slug) +
+          "&center=" + encodeURIComponent(c.slug) +
+          "&time=" + encodeURIComponent(examTimeHhmm) +
+          "&date=" + encodeURIComponent(examDateIso) +
+          "&stages=1"
+        );
+      }
     }
 
     function getActiveCenter() {
@@ -347,6 +518,8 @@
       }
 
       if (!res.hasNumeric || !res.timing) {
+        currentWaterVisible = false;
+        renderWaveGeometry();
         if (waterFill) {
           waterFill.setAttribute("y", "154");
           waterFill.setAttribute("height", "0");
@@ -385,18 +558,7 @@
 
       const tm = res.timing;
       const waterCut = tm.water_axis_min;
-      const cutY = axisMinToSvgY(waterCut, examAxisMin);
-      const fastH = Math.max(0, Math.round((SVG_BOT_Y - cutY) * 10) / 10);
-
-      if (fastingZone) {
-        fastingZone.setAttribute("y", String(cutY));
-        fastingZone.setAttribute("height", String(fastH));
-      }
-      if (cutoffLine) {
-        cutoffLine.setAttribute("y1", String(cutY));
-        cutoffLine.setAttribute("y2", String(cutY));
-        cutoffLine.setAttribute("opacity", "1");
-      }
+      const glassHeight = SVG_BOT_Y - SVG_TOP_Y;
 
       // Determine exact position: dragging mode OR live KST absolute datetime comparison
       let activeAxisMin = AXIS_START_MIN;
@@ -441,26 +603,66 @@
       }
       wasPastCutoff = pastCutoff;
 
-      const curY = axisMinToSvgY(activeAxisMin, examAxisMin);
-      const fillH = pastCutoff ? 0 : Math.max(0, Math.round((cutY - curY) * 10) / 10);
-      const totalDrinkH = Math.max(1, cutY - SVG_TOP_Y);
-      const remainRatio = Math.max(0, Math.min(1, fillH / totalDrinkH));
+      // Natural bottom-anchored water physics:
+      // Water rests on the bottom of the glass and its height reflects remaining drinkable window
+      // before cutoff (480 min = 8h evening reference scale) minus simulated sips.
+      const maxWindowMin = Math.max(480, waterCut - AXIS_START_MIN);
+      const hospCapFrac = Math.min(0.86, Math.max(0.18, Math.max(0, waterCut - AXIS_START_MIN) / maxWindowMin));
+      const cutY = Math.round((SVG_BOT_Y - hospCapFrac * glassHeight) * 10) / 10;
+      const remainMin = pastCutoff ? 0 : Math.max(0, waterCut - activeAxisMin);
+      const baseFrac = pastCutoff ? 0 : Math.min(0.86, Math.max(0.06, remainMin / maxWindowMin));
+      const sipFactor = !dragging && !pastCutoff ? Math.max(0, 1 - sipsTaken / MAX_SIPS) : 1;
+      const effFrac = baseFrac * sipFactor;
+      const fillH = pastCutoff ? 0 : Math.max(0, Math.round(effFrac * glassHeight * 10) / 10);
+      const surfaceY = Math.round((SVG_BOT_Y - fillH) * 10) / 10;
+      const remainRatio = hospCapFrac > 0 ? Math.max(0, Math.min(1, effFrac / hospCapFrac)) : 0;
+      currentWaterSurfaceY = surfaceY;
+      currentWaterVisible = !(pastCutoff || fillH <= 1);
+
+      if (fastingZone) {
+        fastingZone.setAttribute("y", String(SVG_TOP_Y));
+        fastingZone.setAttribute("height", String(Math.max(0, Math.round((surfaceY - SVG_TOP_Y) * 10) / 10)));
+        fastingZone.setAttribute("fill-opacity", pastCutoff ? "0.14" : "0.05");
+      }
+      if (cutoffLine) {
+        cutoffLine.setAttribute("y1", String(cutY));
+        cutoffLine.setAttribute("y2", String(cutY));
+        cutoffLine.setAttribute("opacity", "0.95");
+      }
 
       if (waterFill) {
-        waterFill.setAttribute("y", String(pastCutoff ? cutY : curY));
+        waterFill.setAttribute("y", String(surfaceY));
         waterFill.setAttribute("height", String(fillH));
-        waterFill.setAttribute("fill", pastCutoff ? "#2B3948" : remainRatio < 0.25 ? "#E39A3C" : "#4AB3C8");
+        waterFill.setAttribute(
+          "fill",
+          pastCutoff ? "#2B3948" : remainRatio < 0.28 ? "#E39A3C" : "url(#water-grad)"
+        );
       }
       if (waterSurface) {
-        waterSurface.setAttribute("opacity", pastCutoff || fillH <= 0 ? "0" : "1");
-        waterSurface.setAttribute("y1", String(curY));
-        waterSurface.setAttribute("y2", String(curY));
-        waterSurface.setAttribute("stroke", remainRatio < 0.25 ? "#F6C278" : "#9AE2F0");
+        waterSurface.setAttribute("opacity", currentWaterVisible ? "0.85" : "0");
+        waterSurface.setAttribute("y1", String(surfaceY));
+        waterSurface.setAttribute("y2", String(surfaceY));
+        waterSurface.setAttribute("stroke", remainRatio < 0.28 ? "#F6C278" : "#9AE2F0");
+      }
+      renderWaveGeometry();
+      if (sipCounter) {
+        if (pastCutoff) {
+          sipCounter.textContent = "마감 경과 · 0모금 (입 헹구기만 가능)";
+        } else {
+          const leftSips = Math.max(0, MAX_SIPS - sipsTaken);
+          sipCounter.textContent =
+            leftSips === 0
+              ? "마지막 한 모금 완료 (0mL · 마감선 도달)"
+              : "250mL 잔 기준 · 남은 체험 " + leftSips + "모금 (" + (leftSips * 25) + "mL)";
+        }
+      }
+      if (sipBtn) {
+        sipBtn.textContent = sipsTaken >= MAX_SIPS ? "유리컵 다시 채우기" : "한 모금 마셔보기 (-25mL)";
       }
       if (cursorLine) {
-        cursorLine.setAttribute("opacity", pastCutoff && mode !== "preview" && mode !== "future_days" ? "0.9" : "0");
-        cursorLine.setAttribute("y1", String(curY));
-        cursorLine.setAttribute("y2", String(curY));
+        cursorLine.setAttribute("opacity", dragging ? "0.85" : "0");
+        cursorLine.setAttribute("y1", String(surfaceY));
+        cursorLine.setAttribute("y2", String(surfaceY));
       }
 
       if (insideTime) {
@@ -793,6 +995,7 @@
       }
 
       syncChecklistForCurrentAppointment();
+      updateReturnPassStages();
       updateGlassVisuals(isScrubbing, scrubMin);
     }
 
@@ -824,12 +1027,118 @@
       }
     }
 
+    // Bind AI-model split pills, prep profile toggles, sip / audio / tilt controls
+    document.querySelectorAll("#ai-model-bar .model-pill[data-model-id]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const mid = btn.getAttribute("data-model-id") || "";
+        const mObj = modelSplits.find(function (m) { return m.model_id === mid; });
+        if (!mObj) return;
+        activeModelId = mid;
+        renderModelXray(mObj);
+        if (mObj.chosen_center_slug) {
+          activeSlug = mObj.chosen_center_slug;
+          sipsTaken = 0;
+          restoredBooking = false;
+          persistBooking();
+          renderAll();
+        }
+        vibrateBrief(20);
+        if (soundEnabled) playWaterTone("refill");
+      });
+    });
+
+    document.querySelectorAll("[data-prep-profile]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        activePrepProfile = btn.getAttribute("data-prep-profile") || "basic";
+        persistBooking();
+        updateReturnPassStages();
+      });
+    });
+
+    if (sipBtn) {
+      sipBtn.addEventListener("click", function () {
+        if (sipsTaken >= MAX_SIPS) {
+          sipsTaken = 0;
+          if (soundEnabled) playWaterTone("refill");
+          vibrateBrief(15);
+        } else {
+          sipsTaken += 1;
+          if (sipsTaken >= MAX_SIPS) {
+            vibrateBrief([20, 45, 30]);
+            if (soundEnabled) playWaterTone("cutoff");
+          } else {
+            vibrateBrief(16);
+            if (soundEnabled) playWaterTone("sip");
+          }
+        }
+        updateGlassVisuals(false, scrubMin);
+      });
+    }
+
+    if (soundBtn) {
+      soundBtn.addEventListener("click", function () {
+        soundEnabled = !soundEnabled;
+        soundBtn.setAttribute("aria-pressed", soundEnabled ? "true" : "false");
+        soundBtn.textContent = soundEnabled ? "물소리 켬" : "물소리 끔";
+        if (soundEnabled) playWaterTone("sip");
+      });
+    }
+
+    function handleDeviceTilt(ev) {
+      if (!tiltEnabled || typeof ev.gamma !== "number") return;
+      tiltDegrees = Math.max(-22, Math.min(22, ev.gamma * 0.65));
+      renderWaveGeometry();
+    }
+
+    if (tiltBtn) {
+      tiltBtn.addEventListener("click", async function () {
+        if (tiltEnabled) {
+          tiltEnabled = false;
+          tiltDegrees = 0;
+          window.removeEventListener("deviceorientation", handleDeviceTilt);
+          tiltBtn.setAttribute("aria-pressed", "false");
+          tiltBtn.textContent = "기울기 감지";
+          renderWaveGeometry();
+          return;
+        }
+        try {
+          if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+            const perm = await DeviceOrientationEvent.requestPermission();
+            if (perm !== "granted") return;
+          }
+        } catch {
+          /* desktop fallback via horizontal drag */
+        }
+        tiltEnabled = true;
+        window.addEventListener("deviceorientation", handleDeviceTilt);
+        tiltBtn.setAttribute("aria-pressed", "true");
+        tiltBtn.textContent = "기울기 켜짐";
+      });
+    }
+
+    // Gentle living water meniscus loop (honors prefers-reduced-motion)
+    const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduceMotion && wavePath) {
+      function tickWave() {
+        wavePhase = (wavePhase + 0.055) % (Math.PI * 2);
+        renderWaveGeometry();
+        window.requestAnimationFrame(tickWave);
+      }
+      window.requestAnimationFrame(tickWave);
+    }
+
     // Bind hospital chips, exam time pills, and exam date picker
     document.querySelectorAll(".chip-btn[data-center-slug]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeSlug = btn.getAttribute("data-center-slug") || activeSlug;
+        sipsTaken = 0;
         restoredBooking = false;
-        vibrateBrief();
+        const matchedModel = modelSplits.find(function (m) { return m.chosen_center_slug === activeSlug; });
+        if (matchedModel) {
+          activeModelId = matchedModel.model_id;
+          renderModelXray(matchedModel);
+        }
+        vibrateBrief(18);
         persistBooking();
         renderAll();
       });
@@ -876,6 +1185,8 @@
 
       touchZone.addEventListener("pointermove", function (ev) {
         if (!isScrubbing) return;
+        const rect = glassSvg.getBoundingClientRect();
+        tiltDegrees = Math.max(-18, Math.min(18, ((ev.clientX - rect.left) - rect.width / 2) * 0.16));
         scrubMin = clientYToAxisMin(ev.clientY);
         if (slider) slider.value = String(scrubMin);
         updateGlassVisuals(true, scrubMin);
@@ -884,6 +1195,7 @@
       function endDrag() {
         if (!isScrubbing) return;
         isScrubbing = false;
+        if (!tiltEnabled) tiltDegrees = 0;
         updateGlassVisuals(false, scrubMin);
       }
       touchZone.addEventListener("pointerup", endDrag);

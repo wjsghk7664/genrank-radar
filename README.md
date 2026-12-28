@@ -1,36 +1,89 @@
-# The Last Sip (`마지막 한 모금`) — Health Checkup Water-Cutoff Clock on GenRank.com API v2
+# The Last Sip (`마지막 한 모금`) — AI-Split Health Checkup Water-Cutoff Clock on GenRank.com API v2
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**Live Deployment**: https://genrank-radar.onrender.com  
-**Data Attribution**: `출처: GenRank.com` (official weekly live API v2)
+- **Live Deployment**: https://genrank-radar.onrender.com
+- **Data Attribution**: `출처: GenRank.com` (official weekly live API v2)
+- **Verification Proofs**: [Mobile & Desktop Viewport Audit (`docs/device.md`)](docs/device.md) · [Route & SEO Integrity Report (`docs/url-check.json`)](docs/url-check.json)
 
 > **Medical Safety Notice**: Always follow your reserved hospital's official instructions first. Never stop or change prescribed medications on your own.
 
-## What It Is
+---
+
+## Mobile (`360×740`) & Desktop (`1440×900`) Live Captures
+
+Verified with real headless Google Chrome across `320×568`, `360×740`, `390×844`, `430×932`, and `1440×900` (`0 px` horizontal overflow, `34/34` interactive tap targets `>= 44 px`, `0` console errors — full measurements in [`docs/device.md`](docs/device.md)):
+
+| Mobile Hero (`360×740`) | Mobile Tactile Water Glass (`360×740`) | Mobile 4-Stage Pass (`360×740`) |
+| :---: | :---: | :---: |
+| ![Mobile Home 360x740](docs/screenshots/mobile-360x740-home.png) | ![Mobile Glass 360x740](docs/screenshots/mobile-360x740-glass.png) | ![Mobile Return Pass 360x740](docs/screenshots/mobile-360x740-return-pass.png) |
+
+| Desktop Nightstand Workspace (`1440×900`) | Desktop Nationwide 16-Region Audit (`1440×900`) |
+| :---: | :---: |
+| ![Desktop Home 1440x900](docs/screenshots/desktop-1440x900-home.png) | ![Desktop Nationwide 1440x900](docs/screenshots/desktop-1440x900-nationwide.png) |
+
+---
+
+## Why It Exists — Live 16-Region Empirical Discovery on GenRank.com API v2
 
 **The Last Sip (`마지막 한 모금`)** is built for a specific, anxious moment: **8 PM the night before a scheduled health checkup**, when a patient (or adult child helping their parents) asks *"Until what exact hour can I still take a sip of water before tomorrow's checkup?"*
 
-Cross-matching live **GenRank.com API v2** regional health-checkup AI recommendations (`services-health-checkup--{region}`) against **first-party official hospital precaution pages** (`.or.kr`, `.ac.kr`, `.healthcare`, `.org`, `.com`) revealed a concrete gap that changes real preparation behavior:
-- Even within the **same district (Gangnam)** for the **same 09:00 AM checkup**, verified numeric water cutoffs among GenRank-recommended hospitals span **5 hours** (`KMI 20:00` → `Gangnam Severance / KBSMC 21:00` → `Samsung Medical Center 23:00` under its `min(24:00, exam-10h)` rule → `SNUH Gangnam Center 01:00`, 8h prior).
-- Across live AI recommendation answers, exact water cutoffs and medication confirmation notes are rarely stated.
-- **Strict Medical Honesty (`identity_verified` vs. `has_numeric_cutoff`)**: Branch- and region-scoped matching (`allowed_regions` + `exclude_keywords`) prevents cross-branch misattribution (e.g., Bundang SNUH is never matched to SNUH Gangnam). Conditional instructions (e.g., *"until bedtime"*, or afternoon exams without an explicit official PM cutoff) and unverified centers **never display guessed numeric times**—they link directly to official hospital instructions instead.
+Auditing **all 16 Korean regions × 6 AI models (`96` live eligible responses, week `2026-12-27`)** from **GenRank.com API v2** (`services-health-checkup--{region}`) and cross-matching recommended hospitals against **first-party official hospital precaution pages** (`.or.kr`, `.ac.kr`, `.healthcare`, `.org`, `.com`) uncovered two concrete gaps that directly change real preparation behavior:
+
+| Live Metric (`2026-12-27`, `16` Korean Regions · `96` Eligible AI Responses) | Count | Share |
+|---|---:|---:|
+| Responses stating a **specific water-cutoff time** (`water_specific`) | **`1 / 96`** | **`1.0%`** |
+| Responses mentioning **prescribed medication warnings** (BP/diabetes/anticoagulants) | **`1 / 96`** | **`1.0%`** |
+| Responses with **zero fasting or water preparation mention** (`none`) | **`65 / 96`** | **`67.7%`** |
+| **Per-AI-Model Water Cutoff Spread** (Gangnam `09:00` checkup, switching AI models alone) | **`5.0 hours`** | `20:00` ↔ `01:00` |
+
+- **Switching Which AI You Asked Shifts Tonight's Water Cutoff by 5 Hours**: In live Gangnam `2026-12-27` measurements for the exact same `09:00 AM` exam, `GPT-6 Luna` and `Google AI Overviews` rank **SNUH Gangnam Center (`01:00`, 8h prior)** #1, `Naver AI Briefing` ranks **Samsung Medical Center (`23:00`, `min(24:00, exam-10h)`)** #1, `Claude Haiku 5.5` ranks **Gangnam Severance (`21:00`)** #1, and `Gemini 3.5 Flash-Lite` recommends **KMI (`20:00`)** — a **5.0-hour swing** purely from which AI answered yesterday's search.
+- **Per-AI-Model Complete Omission Breakdown (`none` across 16 regions, `2026-12-27`)**: `GPT-6 Luna` `14/16`, `Claude Haiku 5.5` `13/16`, `Gemini 3.5 Flash-Lite` `13/16`, `Naver AI Briefing` `9/16`, `Naver AI Tab` `9/16`, `Google AI Overviews` `7/16`.
+- **Strict Medical Honesty (`identity_verified` vs. `has_numeric_cutoff`)**: Branch- and region-scoped matching (`allowed_regions` + `exclude_keywords`) prevents cross-branch misattribution (e.g., Bundang SNUH is never matched to SNUH Gangnam). Conditional instructions (e.g., *"until bedtime"*, or afternoon exams without an explicit official PM cutoff) and unverified centers **never display guessed numeric times** — they link directly to official hospital instructions instead.
+
+---
 
 ## Key Features
 
-1. **Tactile Draggable Water Glass (`/` · `/r/{region}`)**: Drag the water surface up or down (touch, mouse, or accessible keyboard range slider with `aria-valuetext`) to scrub tonight's timeline from `18:00` through dinner cutoff, last-sip cutoff (with subtle haptic vibration `navigator.vibrate` at the exact cutoff pixel), and the selected exam date and time (`08:00`, `09:00`, `10:00`, `13:30`). Switching between AI-recommended hospitals visibly shifts the cutoff line.
-2. **100% SSR Empirical Evidence & Reproducible Ledger (`/q/{slug}` · `/evidence/{region}` · `/api/evidence/{region}`)**: Counts only explicit `status == "ok"` responses with non-empty text, separates answers into 4 buckets (`water_specific`, `fasting_specific`, `generic`, `none`) with the matched evidence sentence visible on both desktop and mobile, never fabricates mention counts or missing `week_start` dates, and links directly to official `GenRank.com` pages.
-3. **Actionable Prep Tools (`/calendar/last-sip.ics` · `/card`)**: Downloads an RFC 5545 compliant `.ics` calendar (UTC `Z` timestamps, UTF-8 75-octet line folding, 1 to 3 events depending on whether verified numeric dinner/water cutoffs exist and differ, with 15-min `VALARM`), persists an appointment-scoped morning checklist locally, and generates a `noindex` / `private, no-store` **link-accessible shareable timetable card** for parents or family (returning HTTP `404` if a shared hospital is no longer in the regional list rather than silently swapping another hospital).
-4. **Resilience & Monotonic Week-Change Cache**: Serialized week detection, response-schema validation before replacing valid cached snapshots, unique temp-file atomic writes, and explicit UI banners plus proper HTTP status codes (`503` on upstream outages, `404` on missing routes/centers, `400` on invalid time/date parameters, and an explicit offline Gangnam-only demo banner when `GENRANK_API_KEY` is absent).
+1. **AI-Model Water Split & Live Response X-Ray (`/` · `/r/{region}` · `/m/{model_slug}`)**: Tap the AI you asked yesterday (`GPT-6 Luna`, `Claude Haiku 5.5`, `Gemini 3.5 Flash-Lite`, `Google AI Overviews`, `Naver AI Briefing`, `Naver AI Tab`). The water level inside the nightstand glass physically rises or plunges to that AI's #1 hospital cutoff, while the **Response X-Ray** exposes the exact missing flags (`water cutoff omitted`, `medication warning omitted`) beside the verbatim GenRank excerpt.
+2. **Tactile Nightstand Water Glass (Tilt, Sip, Scrub & Opt-In Droplet Audio)**:
+   - **Natural Gravity Liquid Physics**: Water rests at the bottom of the glass with a living curved SVG meniscus (`#glass-wave-path`), graduated `+2h / +4h / +6h` wall ticks, and an amber cutoff threshold line.
+   - **Interactive `25 mL` Sip Simulator**: Tap `한 모금 마셔보기 (-25mL)` to physically drink down the remaining allowance sip by sip with subtle ripple and optional zero-asset Web Audio API droplet feedback (muted by default).
+   - **Phone Tilt & Pointer Slosh**: Opt-in `DeviceOrientationEvent` tilt on phones (or horizontal pointer drag on desktop) sloshes the water surface realistically; vertical drag / accessible range slider scrubs from `18:00` through cutoff to exam time with haptic vibration (`navigator.vibrate`) at the cutoff boundary. Fully respects `prefers-reduced-motion`.
+3. **Nationwide 16-Region × 6-AI-Model Audit & Tufte Hairline Matrix (`/nationwide` · `/api/nationwide` · `/m/{model_slug}` · `/q/{slug}` · `/evidence/{region}`)**: Concurrently aggregates all 16 regions from live GenRank API v2, counting only explicit `status == "ok"` responses with non-empty text across 4 buckets (`water_specific`, `fasting_specific`, `generic`, `none`), displaying every matched evidence sentence on both desktop and mobile (`<details class="mobile-excerpt">`) with direct links to `GenRank.com`.
+4. **D-7 → D-3 → D-1 → D-Day 4-Stage Return Pass & Multi-Stage `.ics` (`/calendar/last-sip.ics?stages=1` · `/card`)**: Gives patients a concrete reason to return across the full prep week — **D-7** physician check for blood thinners, **D-3** low-residue colonoscopy diet switch, **D-1** last-sip countdown, and **D-Day** morning BP/diabetes medication boundary — with weekly GenRank data drift detection (`savedWeekStart`), appointment-scoped local checklists, RFC 5545 UTC `Z` `<=75`-octet UTF-8 `.ics` calendars, and `noindex` / `private, no-store` family share cards (returning HTTP `404` if a shared hospital is missing rather than silently swapping another hospital).
+5. **Resilience, Security & Complete SEO Architecture**: Monotonic serialized week-change cache with schema validation before cache replacement, atomic temp-file writes, strict CSP header, explicit fault banners & HTTP status codes (`200`, `400`, `404`, `503`), and 100% unique `<title>`, `<meta name="description">`, canonical URL, JSON-LD, and dynamically rendered `/og/glass.png` across every indexable route (verified in [`docs/url-check.json`](docs/url-check.json)).
+
+---
+
+## Route & API Map
+
+| Route | Purpose | SEO / Cache Policy |
+|---|---|---|
+| `/` | Nightstand glass clock, AI-model split, X-Ray, nationwide Tufte summary & 4-stage pass | Indexable SSR · unique OG PNG · JSON-LD `WebApplication` |
+| `/nationwide` | Full 16-region × 6-AI-model omission scoreboard & regional audit table | Indexable SSR · unique OG PNG · JSON-LD `Dataset` |
+| `/m/{model_slug}` | Dedicated nationwide audit page per AI model across all regions | Indexable SSR · unique OG PNG · JSON-LD `WebPage` |
+| `/r/{region_slug}` | Regional checkup clock & verified hospital spread across 16 Korean regions | Indexable SSR · unique OG PNG · JSON-LD `WebApplication` |
+| `/e/{region_slug}/{center_slug}` | Per-hospital official water cutoff, source quote & medication safety page | Indexable SSR · unique OG PNG · `404` on unknown slug |
+| `/q/services-health-checkup--{region}` | Question-level AI response audit ledger linked to GenRank.com | Indexable SSR · unique OG PNG · JSON-LD `Dataset` |
+| `/evidence/{region_slug}` | Transparent classification criteria, JSON ledger & 1st-party hospital URLs | Indexable SSR · reproducible audit rules |
+| `/calendar/last-sip.ics` | RFC 5545 UTC `Z` calendar (`?stages=1` adds D-7 & D-3 prep reminders) | `private, no-store` · `404` on missing center |
+| `/card` | Link-accessible parent/family shareable timetable card | `noindex, nofollow` · `private, no-store` · `404` on expired center |
+| `/api/nationwide` · `/api/evidence/{region}` · `/api/health` | Machine-readable JSON audit feeds and health check | Live server-side GenRank API v2 proxy (key never exposed) |
+| `/sitemap.xml` · `/robots.txt` · `/og/glass.png` | Dynamic sitemap (regions, models, questions, evidence, hospitals) & PNG OG renderer | Weekly `lastmod` from live `week_start` |
+
+---
 
 ## GenRank.com API v2 Endpoints Used
 
-All upstream calls run strictly server-side using `Authorization: Bearer <GENRANK_API_KEY>` (never exposed to browsers or source code):
+All upstream calls run strictly server-side using `Authorization: Bearer <GENRANK_API_KEY>` (never exposed to browsers or committed in source code):
 
 - `GET /api/v2/runs?language=ko&weeks=4` — Monotonically detects newly published weekly measurements (`week_start`) and refreshes caches only after validating incoming payloads, keeping prior valid data for stale fallback.
-- `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` — Retrieves live AI responses (`response_text`, `status`) and recommended regional checkup centers across Korean regions.
+- `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` — Retrieves live AI responses (`response_text`, `status`) and recommended regional checkup centers across 16 Korean regions.
 
-## Run Locally & Run Automated Regression Tests
+---
+
+## Run Locally & Run Automated Verification
 
 Zero external Python dependencies (**Python 3.10+** standard library only):
 
@@ -40,7 +93,7 @@ python server.py
 # Open http://127.0.0.1:8787
 ```
 
-Run the automated test suite (strict branch matching, AM/PM & 13:30 consistency, no silent center fallback, KST midnight/year boundaries, honest denominator & zero fabricated mentions, `429`/`500`/timeout/empty/bad-JSON fault injection, concurrent monotonic week cache, RFC 5545 UTF-8 ICS folding, PNG OG card, Python 3.10 syntax check, and SSR/SEO checks):
+Run the full automated regression test suite (`22` tests covering strict branch matching, AM/PM `13:30` consistency, no silent center fallback, KST midnight/year boundaries, honest denominator & zero fabricated mentions, `429`/`500`/`404`/timeout/empty/bad-JSON/IncompleteRead fault injection, concurrent monotonic week cache, AI-model water split, nationwide aggregation, multi-stage RFC 5545 UTF-8 ICS folding, unique SEO tags across every route, PNG OG renderer, CSP headers, and Python 3.10 AST syntax & secret checks):
 
 ```bash
 python -m unittest discover -s tests -v

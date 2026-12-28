@@ -6,25 +6,25 @@
  */
 
 :root {
-  --night: #0E141B;
-  --surface: #151E28;
-  --well: #1B2633;
-  --rule: #253445;
-  --rule-strong: #374B61;
-  --ink: #EDF2F6;
-  --ink-2: #A6B6C5;
-  --ink-3: #7D91A4;
+  --night: #0D131A;
+  --surface: #141D27;
+  --well: #1A2532;
+  --rule: #243344;
+  --rule-strong: #364B62;
+  --ink: #EBF0F5;
+  --ink-2: #A6B6C6;
+  --ink-3: #8397AA;
   --water: #4AB3C8;
   --water-deep: #2B7E91;
   --water-tint: rgba(74, 179, 200, 0.14);
   --amber: #E39A3C;
-  --amber-tint: rgba(227, 154, 60, 0.15);
-  --pine: #42A67B;
-  --rust: #D8634E;
-  --rust-tint: rgba(216, 99, 78, 0.14);
+  --amber-tint: rgba(227, 154, 60, 0.14);
+  --pine: #46AA7F;
+  --rust: #D96852;
+  --rust-tint: rgba(217, 104, 82, 0.14);
   --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   --font-serif: "Noto Serif KR", "Batang", Georgia, serif;
-  --radius: 10px;
+  --radius: 8px;
 }
 
 *, *::before, *::after {
@@ -44,7 +44,7 @@ body {
   font-family: var(--font-sans);
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
   overflow-x: hidden;
 }
 
@@ -137,13 +137,14 @@ a:hover {
 
 /* Permanent Medical Safety Line */
 .safety-strip {
-  margin: 14px 0 0;
-  padding: 10px 14px;
+  margin: 10px 0 0;
+  padding: 8px 13px;
   border-radius: var(--radius);
   border: 1px solid var(--rule);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: 0.86rem;
+  font-size: 0.83rem;
+  word-break: keep-all;
 }
 .safety-strip strong {
   color: var(--amber);
@@ -152,7 +153,7 @@ a:hover {
 
 /* First-Screen Immediate Stage */
 .stage-hero {
-  padding: 24px 0 32px;
+  padding: 18px 0 28px;
   border-bottom: 1px solid var(--rule);
 }
 .stage-title-row {
@@ -163,12 +164,14 @@ a:hover {
   font-size: clamp(1.48rem, 4.2vw, 2.12rem);
   line-height: 1.3;
   letter-spacing: -0.025em;
+  word-break: keep-all;
   margin: 0 0 8px;
 }
 .stage-subline {
   margin: 0;
   color: var(--ink-2);
   font-size: 0.97rem;
+  word-break: keep-all;
 }
 .stage-subline strong {
   color: var(--amber);
@@ -181,6 +184,287 @@ a:hover {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* AI-Model Split Bar + Tactile Controls + X-Ray + Tufte Nationwide + 4-Stage Return Pass */
+.model-split-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.bar-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bar-head-row .bar-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.bar-sub-link {
+  font-size: 0.8rem;
+  color: var(--water);
+}
+.model-scroller {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+.model-pill {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 48px;
+  padding: 8px 13px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule-strong);
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), border-color 140ms ease;
+}
+.model-pill:hover {
+  border-color: var(--water);
+}
+.model-pill:active {
+  transform: translateY(1px);
+}
+.model-pill.active {
+  border-color: var(--water);
+  background: var(--water-tint);
+}
+.mp-name {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.mp-meta {
+  font-size: 0.77rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.model-pill.active .mp-meta {
+  color: var(--ink);
+}
+
+.sip-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+  margin-top: 10px;
+}
+.sip-btn {
+  min-height: 44px;
+  padding: 7px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--water);
+  background: var(--water-tint);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background-color 140ms ease;
+}
+.sip-btn:active {
+  transform: translateY(1px);
+}
+.sip-btn.is-secondary {
+  border-color: var(--rule-strong);
+  background: var(--well);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.sip-btn.is-secondary[aria-pressed="true"] {
+  border-color: var(--amber);
+  background: var(--amber-tint);
+  color: var(--ink);
+}
+.sip-counter {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: var(--water);
+  font-weight: 500;
+}
+
+.xray-box {
+  padding: 13px 15px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.xray-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.xray-head strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+.xray-head a {
+  font-size: 0.8rem;
+}
+.xray-flags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.xray-flag {
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--rust);
+  background: var(--rust-tint);
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.xray-flag.is-ok {
+  border-color: var(--pine);
+  background: rgba(70, 170, 127, 0.14);
+}
+.xray-excerpt {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+  line-height: 1.58;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.xray-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+  word-break: keep-all;
+}
+
+/* Tufte Hairline Nationwide Matrix */
+.tufte-matrix {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+.tufte-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.35fr) minmax(80px, 1fr) 86px;
+  gap: 12px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.tufte-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tufte-label a {
+  font-weight: 600;
+  font-size: 0.91rem;
+  color: var(--ink);
+}
+.tufte-label a:hover {
+  color: var(--water);
+}
+.tufte-label span {
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.tufte-track {
+  height: 8px;
+  background: var(--well);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.tufte-fill {
+  height: 100%;
+  background: var(--amber);
+}
+.tufte-val {
+  text-align: right;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+/* 4-Stage D-7 -> D-Day Return Pass */
+.exam-type-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.pass-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
+}
+.pass-step {
+  padding: 15px 16px;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pass-step.is-current {
+  background: var(--well);
+  box-shadow: inset 0 2px 0 0 var(--water);
+}
+.pass-step.is-priority {
+  box-shadow: inset 0 2px 0 0 var(--amber);
+}
+.pass-tag {
+  font-size: 0.77rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--water);
+}
+.pass-step.is-priority .pass-tag {
+  color: var(--amber);
+}
+.pass-step strong {
+  font-size: 0.94rem;
+  color: var(--ink);
+  word-break: keep-all;
+}
+.pass-step p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  line-height: 1.55;
+  word-break: keep-all;
 }
 
 /* Interactive Control Bar (Hospitals + Date + Time) */
@@ -199,8 +483,8 @@ a:hover {
 }
 .chip-btn {
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 7px 13px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-radius: 999px;
   border: 1px solid var(--rule-strong);
   background: var(--surface);
@@ -251,8 +535,8 @@ a:hover {
   flex-wrap: wrap;
 }
 .date-input {
-  min-height: 38px;
-  padding: 5px 10px;
+  min-height: 44px;
+  padding: 6px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--rule-strong);
   background: var(--surface);
@@ -261,8 +545,8 @@ a:hover {
   font-size: 0.86rem;
 }
 .time-pill {
-  min-height: 38px;
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 8px 13px;
   border-radius: var(--radius);
   border: 1px solid var(--rule);
   background: var(--surface);
@@ -296,6 +580,7 @@ a:hover {
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--rule);
+  box-shadow: inset 0 1px 0 rgba(235, 240, 245, 0.07);
   border-radius: 14px;
   padding: 20px 16px 18px;
   min-width: 0;
@@ -394,7 +679,8 @@ a:hover {
   background: var(--well);
   font-size: 0.91rem;
   color: var(--ink);
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .official-quote footer {
   margin-top: 8px;
@@ -426,7 +712,8 @@ a:hover {
 }
 .timeline-list li span {
   color: var(--ink-2);
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .med-box {
@@ -436,7 +723,8 @@ a:hover {
   background: var(--surface);
   font-size: 0.87rem;
   color: var(--ink-2);
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .med-box strong {
   display: block;
@@ -494,8 +782,8 @@ a:hover {
   border-color: var(--ink);
 }
 .btn-compact {
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   font-size: 0.84rem;
 }
 
@@ -559,10 +847,15 @@ a:hover {
   font-size: 0.92rem;
   color: var(--ink);
 }
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 .audit-table {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 12px;
+  margin-top: 10px;
   font-size: 0.85rem;
 }
 .audit-table th, .audit-table td {
@@ -570,11 +863,13 @@ a:hover {
   padding: 9px 8px;
   border-bottom: 1px solid var(--rule);
   vertical-align: top;
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .audit-table th {
   color: var(--ink-3);
   font-weight: 600;
+  white-space: nowrap;
 }
 .mobile-excerpt {
   display: none;
@@ -669,7 +964,10 @@ a:hover {
   flex-wrap: wrap;
 }
 .region-link {
-  padding: 7px 13px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 1px solid var(--rule);
   border-radius: 999px;
   background: var(--surface);
@@ -716,9 +1014,36 @@ a:hover {
   .wrap {
     padding: 0 16px;
   }
+  .topbar-inner {
+    padding: 10px 0;
+    gap: 8px;
+  }
+  .topbar-links {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px 11px;
+    font-size: 0.81rem;
+  }
+  .source-chip {
+    padding: 3px 9px;
+    font-size: 0.76rem;
+  }
+  .stage-hero {
+    padding: 14px 0 24px;
+  }
   .glass-workspace {
     grid-template-columns: 1fr;
     gap: 20px;
+  }
+  .pass-grid {
+    grid-template-columns: 1fr;
+  }
+  .tufte-row {
+    grid-template-columns: minmax(0, 1fr) 74px;
+  }
+  .tufte-track {
+    grid-column: 1 / -1;
+    order: 3;
   }
   .glass-column {
     padding: 18px 14px;

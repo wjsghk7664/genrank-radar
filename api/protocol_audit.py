@@ -52,7 +52,13 @@ FEATURED_REGIONS: list[dict[str, str]] = [
 ]
 
 ALLOWED_EXAM_TIMES: tuple[str, ...] = ("08:00", "09:00", "10:00", "13:30")
-CLASSIFICATION_VERSION = "2026.12-v2"
+CLASSIFICATION_VERSION = "2026.12-v4"
+
+
+def slugify_model_name(model_name: str) -> str:
+    """Create a deterministic URL-safe ASCII slug for a live GenRank AI model name."""
+    raw = re.sub(r"[^a-z0-9]+", "-", (model_name or "ai-model").lower()).strip("-")
+    return raw or "ai-model"
 
 # Strict 4-way classification regexes (water-specific vs fasting-specific vs generic vs none)
 # Guard against appointment-time false positives like "오전 9시 예약, 금식 여부는 문의하세요"
@@ -92,8 +98,9 @@ def parse_exam_date_iso(raw: str | None, now_kst: dt.datetime | None = None) -> 
     """Parse explicit YYYY-MM-DD exam date. Returns (date, is_explicit). Raises ValueError on invalid format."""
     if raw is None or not raw.strip():
         cur = now_kst or dt.datetime.now(KST)
-        # If past midnight but before 11:00 KST, default preview is today; otherwise tomorrow
-        default_day = cur.date() if cur.hour < 11 else (cur.date() + dt.timedelta(days=1))
+        # Between 00:00 and 05:59 KST, the user is still on the eve of today's morning checkup;
+        # from 06:00 onward, "tomorrow's checkup" defaults to tomorrow so the glass is alive & drinkable.
+        default_day = cur.date() if cur.hour < 6 else (cur.date() + dt.timedelta(days=1))
         return default_day, False
     try:
         parsed = dt.date.fromisoformat(raw.strip()[:10])
@@ -366,6 +373,7 @@ def audit_question_responses(
         response_audit_rows.append(
             {
                 "model_id": mid,
+                "model_slug": slugify_model_name(mname),
                 "model_name": mname,
                 "status": "ok",
                 "eligible": True,
@@ -373,7 +381,13 @@ def audit_question_responses(
                 "verdict_ko": v_ko,
                 "medication_mentioned": has_med,
                 "evidence_sentence": ev_sent,
+                "response_excerpt": re.sub(r"\s+", " ", rtext)[:360] + ("..." if len(rtext) > 360 else ""),
                 "mentioned_centers": resp_centers[:6],
+                "mentioned_slugs": [
+                    str(ent.get("slug") or ent.get("name") or "").strip()
+                    for ent in (raw_ents if isinstance(raw_ents, list) else [])
+                    if isinstance(ent, dict) and str(ent.get("name") or "").strip()
+                ][:6],
             }
         )
 
@@ -495,6 +509,82 @@ def audit_question_responses(
         latest_c = exact_timed_centers[0]
 
     default_center = exact_timed_centers[0] if exact_timed_centers else (centers[0] if centers else None)
+
+    # Per-AI-Model Water Split Engine: links EVERY live GenRank AI model's response directly
+    # to its #1 recommended center's water cutoff + live answer X-Ray omissions.
+    center_by_slug = {c["slug"].lower(): c for c in centers}
+    center_by_name = {c["name"].lower(): c for c in centers}
+    model_water_splits: list[dict[str, Any]] = []
+    timed_model_splits: list[dict[str, Any]] = []
+
+    for row in response_audit_rows:
+        if not row.get("eligible"):
+            continue
+        m_slugs = row.get("mentioned_slugs") or []
+        m_names = row.get("mentioned_centers") or []
+        matched_objs: list[dict[str, Any]] = []
+        for s_val, n_val in zip(m_slugs, m_names):
+            hit = center_by_slug.get(s_val.lower()) or center_by_name.get(n_val.lower())
+            if hit and hit not in matched_objs:
+                matched_objs.append(hit)
+        if not matched_objs:
+            for n_val in m_names:
+                hit = center_by_name.get(n_val.lower())
+                if hit and hit not in matched_objs:
+                    matched_objs.append(hit)
+
+        top_any = matched_objs[0] if matched_objs else None
+        top_timed = next((c for c in matched_objs if c.get("has_numeric_cutoff") and c.get("timing")), None)
+        chosen = top_timed or top_any
+
+        missing_flags: list[str] = []
+        if row.get("verdict_code") != "water_specific":
+            missing_flags.append("물 마감 시각 미명시")
+        if not row.get("medication_mentioned"):
+            missing_flags.append("복용 약물 주의 미언급")
+        if row.get("verdict_code") == "none":
+            missing_flags.append("금식 안내 전체 누락")
+
+        split_obj: dict[str, Any] = {
+            "model_id": row["model_id"],
+            "model_slug": row.get("model_slug") or slugify_model_name(row["model_name"]),
+            "model_name": row["model_name"],
+            "verdict_code": row["verdict_code"],
+            "verdict_ko": row["verdict_ko"],
+            "medication_mentioned": bool(row.get("medication_mentioned")),
+            "evidence_sentence": row.get("evidence_sentence", ""),
+            "response_excerpt": row.get("response_excerpt", row.get("evidence_sentence", "")),
+            "missing_flags": missing_flags,
+            "mentioned_centers": m_names,
+            "top_center_name": top_any["name"] if top_any else (m_names[0] if m_names else ""),
+            "chosen_center_slug": chosen["slug"] if chosen else "",
+            "chosen_center_name": chosen["name"] if chosen else "",
+            "chosen_is_rank1": bool(top_any and chosen and top_any["slug"] == chosen["slug"]),
+            "has_numeric_cutoff": bool(top_timed is not None),
+            "timing": top_timed["timing"] if top_timed else None,
+            "local_model_url": f"/m/{urllib.parse.quote(row.get('model_slug') or slugify_model_name(row['model_name']), safe='-_')}",
+        }
+        model_water_splits.append(split_obj)
+        if top_timed is not None:
+            timed_model_splits.append(split_obj)
+
+    ai_model_spread: dict[str, Any] = {
+        "has_spread": False,
+        "spread_hours": 0.0,
+        "earliest_model": None,
+        "latest_model": None,
+    }
+    if len(timed_model_splits) >= 2:
+        e_m = min(timed_model_splits, key=lambda x: x["timing"]["water_axis_min"])
+        l_m = max(timed_model_splits, key=lambda x: x["timing"]["water_axis_min"])
+        m_sp = round((l_m["timing"]["water_axis_min"] - e_m["timing"]["water_axis_min"]) / 60.0, 1)
+        ai_model_spread = {
+            "has_spread": m_sp > 0.0,
+            "spread_hours": m_sp,
+            "earliest_model": e_m,
+            "latest_model": l_m,
+        }
+
     now = now_kst or dt.datetime.now(KST)
     eff_date, eff_explicit = (exam_date, exam_date_explicit) if exam_date is not None else parse_exam_date_iso(None, now_kst=now)
 
@@ -529,6 +619,7 @@ def audit_question_responses(
             "identity_verified_count": sum(1 for c in centers if c["identity_verified"]),
             "total_center_count": len(centers),
             "cutoff_spread_hours": cutoff_spread_hours,
+            "ai_model_spread_hours": ai_model_spread["spread_hours"],
         },
         "divergence_discovery": {
             "has_spread": cutoff_spread_hours > 0.0,
@@ -536,11 +627,167 @@ def audit_question_responses(
             "earliest_center": earliest_c,
             "latest_center": latest_c,
         },
+        "ai_model_spread": ai_model_spread,
+        "model_water_splits": model_water_splits,
         "default_center": default_center,
         "centers": centers,
         "response_audit_rows": response_audit_rows,
         "genrank_question_url": genrank_regional_question_url(region_slug),
         "genrank_category_url": genrank_regional_category_url(region_slug),
+    }
+
+
+def audit_nationwide_regions(
+    region_results_map: dict[str, dict[str, Any]],
+    *,
+    exam_hour: int = 9,
+    exam_minute: int = 0,
+) -> dict[str, Any]:
+    """Aggregate real live GenRank API v2 responses across all loaded Korean regions."""
+    region_name_map = {r["slug"]: r["name_ko"] for r in FEATURED_REGIONS}
+    region_order = [r["slug"] for r in FEATURED_REGIONS]
+
+    tot_resp = tot_elig = tot_excl = 0
+    tot_water = tot_fast = tot_gen = tot_none = tot_med = 0
+    week_start = ""
+    region_summaries: list[dict[str, Any]] = []
+    model_buckets: dict[str, dict[str, Any]] = {}
+    unique_center_urls: list[dict[str, str]] = []
+    seen_center_urls: set[str] = set()
+
+    ordered_slugs = [s for s in region_order if s in region_results_map] + [
+        s for s in sorted(region_results_map.keys()) if s not in region_order
+    ]
+
+    for rslug in ordered_slugs:
+        raw = region_results_map[rslug]
+        rko = region_name_map.get(rslug, rslug)
+        a = audit_question_responses(raw, region_slug=rslug, region_name_ko=rko, exam_hour=exam_hour, exam_minute=exam_minute)
+        st = a["stats"]
+        if a["week_start"] and (not week_start or a["week_start"] > week_start):
+            week_start = a["week_start"]
+
+        tot_resp += st["total_responses"]
+        tot_elig += st["eligible_responses"]
+        tot_excl += st["excluded_responses"]
+        tot_water += st["water_specific_count"]
+        tot_fast += st["fasting_specific_count"]
+        tot_gen += st["generic_count"]
+        tot_none += st["none_count"]
+        tot_med += st["medication_count"]
+
+        region_summaries.append(
+            {
+                "region_slug": rslug,
+                "region_name_ko": rko,
+                "question_slug": a["question_slug"],
+                "eligible_responses": st["eligible_responses"],
+                "water_specific_count": st["water_specific_count"],
+                "fasting_specific_count": st["fasting_specific_count"],
+                "generic_count": st["generic_count"],
+                "none_count": st["none_count"],
+                "medication_count": st["medication_count"],
+                "total_center_count": st["total_center_count"],
+                "exact_timed_center_count": st["exact_timed_center_count"],
+                "cutoff_spread_hours": st["cutoff_spread_hours"],
+                "ai_model_spread_hours": st["ai_model_spread_hours"],
+                "genrank_question_url": a["genrank_question_url"],
+            }
+        )
+
+        for c in a["centers"]:
+            lu = c["local_url"]
+            if lu not in seen_center_urls:
+                seen_center_urls.add(lu)
+                unique_center_urls.append(
+                    {
+                        "region_slug": rslug,
+                        "region_name_ko": rko,
+                        "center_slug": c["slug"],
+                        "center_name": c["name"],
+                        "local_url": lu,
+                        "has_numeric_cutoff": bool(c["has_numeric_cutoff"]),
+                    }
+                )
+
+        for row in a["response_audit_rows"]:
+            if not row.get("eligible"):
+                continue
+            mslug = row.get("model_slug") or slugify_model_name(row["model_name"])
+            b = model_buckets.setdefault(
+                mslug,
+                {
+                    "model_slug": mslug,
+                    "model_name": row["model_name"],
+                    "eligible": 0,
+                    "water_specific": 0,
+                    "fasting_specific": 0,
+                    "generic": 0,
+                    "none": 0,
+                    "medication": 0,
+                    "region_rows": [],
+                },
+            )
+            b["eligible"] += 1
+            vc = row["verdict_code"]
+            if vc == "water_specific":
+                b["water_specific"] += 1
+            elif vc == "fasting_specific":
+                b["fasting_specific"] += 1
+            elif vc == "generic":
+                b["generic"] += 1
+            else:
+                b["none"] += 1
+            if row.get("medication_mentioned"):
+                b["medication"] += 1
+            b["region_rows"].append(
+                {
+                    "region_slug": rslug,
+                    "region_name_ko": rko,
+                    "verdict_code": vc,
+                    "verdict_ko": row["verdict_ko"],
+                    "medication_mentioned": bool(row.get("medication_mentioned")),
+                    "evidence_sentence": row.get("evidence_sentence", ""),
+                    "mentioned_centers": row.get("mentioned_centers", []),
+                    "genrank_question_url": a["genrank_question_url"],
+                }
+            )
+
+    model_scoreboard: list[dict[str, Any]] = []
+    for b in sorted(model_buckets.values(), key=lambda x: (-x["none"], -x["eligible"], x["model_name"])):
+        el = max(1, b["eligible"])
+        b["water_omission_pct"] = round(((b["eligible"] - b["water_specific"]) / el) * 100.0, 1)
+        b["none_pct"] = round((b["none"] / el) * 100.0, 1)
+        b["med_omission_pct"] = round(((b["eligible"] - b["medication"]) / el) * 100.0, 1)
+        b["local_url"] = f"/m/{urllib.parse.quote(b['model_slug'], safe='-_')}"
+        model_scoreboard.append(b)
+
+    denom = max(1, tot_elig)
+    return {
+        "week_start": week_start,
+        "iso_week": week_start_to_iso_label(week_start),
+        "classification_version": CLASSIFICATION_VERSION,
+        "regions_count": len(region_summaries),
+        "stats": {
+            "total_responses": tot_resp,
+            "eligible_responses": tot_elig,
+            "excluded_responses": tot_excl,
+            "water_specific_count": tot_water,
+            "water_specific_pct": round((tot_water / denom) * 100.0, 1),
+            "water_omission_pct": round(((tot_elig - tot_water) / denom) * 100.0, 1),
+            "fasting_specific_count": tot_fast,
+            "generic_count": tot_gen,
+            "none_count": tot_none,
+            "none_pct": round((tot_none / denom) * 100.0, 1),
+            "medication_count": tot_med,
+            "medication_pct": round((tot_med / denom) * 100.0, 1),
+            "unique_center_pages": len(unique_center_urls),
+            "max_cutoff_spread_hours": max((r["cutoff_spread_hours"] for r in region_summaries), default=0.0),
+            "max_ai_model_spread_hours": max((r["ai_model_spread_hours"] for r in region_summaries), default=0.0),
+        },
+        "model_scoreboard": model_scoreboard,
+        "region_summaries": region_summaries,
+        "unique_center_urls": unique_center_urls,
     }
 
 
@@ -589,6 +836,7 @@ def build_last_sip_ics(
     official_url: str,
     genrank_url: str,
     week_start: str,
+    include_prep_stages: bool = False,
 ) -> str:
     """Generate RFC 5545 compliant .ics with UTC 'Z' times, UTF-8 line folding, and merged cutoffs."""
     prev_day = exam_date - dt.timedelta(days=1)
@@ -602,6 +850,26 @@ def build_last_sip_ics(
 
     wk_note = week_start or "측정 주 미확인"
     events: list[tuple[str, dt.datetime, str]] = []
+
+    if include_prep_stages:
+        d7_day = exam_date - dt.timedelta(days=7)
+        d7_utc = dt.datetime(d7_day.year, d7_day.month, d7_day.day, 10, 0, 0, tzinfo=KST).astimezone(dt.timezone.utc)
+        events.append(
+            (
+                f"[D-7 복용약 확인] {center_name} 검진 일주일 전",
+                d7_utc,
+                f"아스피린·와파린·항혈전제·당뇨약 복용 여부를 처방 의료진과 예약 병원에 확인하세요. 임의로 중단하지 마세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+            )
+        )
+        d3_day = exam_date - dt.timedelta(days=3)
+        d3_utc = dt.datetime(d3_day.year, d3_day.month, d3_day.day, 9, 0, 0, tzinfo=KST).astimezone(dt.timezone.utc)
+        events.append(
+            (
+                f"[D-3 식단 점검] {center_name} 대장내시경 식이 확인",
+                d3_utc,
+                f"대장내시경 포함 시 씨 있는 과일·해조류·잡곡류 섭취를 중단하고 병원 안내문을 확인하세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+            )
+        )
 
     if dinner_axis_min is not None and water_axis_min is not None and dinner_axis_min == water_axis_min:
         events.append(

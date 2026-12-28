@@ -8,6 +8,7 @@ Endpoints called server-side with Authorization: Bearer <GENRANK_API_KEY>:
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import http.client
 import json
@@ -487,6 +488,93 @@ class GenRankClient:
         diag["week_refresh_history"] = list(self._week_refresh_history)
         diag["api_url"] = url
         return data, diag
+
+    def get_nationwide_checkup_results(
+        self,
+        region_slugs: list[str],
+        override_key: str | None = None,
+        language: str = "ko",
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        """Fetch/cache all featured Korean regions concurrently for live nationwide AI audit.
+
+        When GENRANK_API_KEY is absent, honestly returns only the offline Gangnam demo
+        without fabricating other regions.
+        """
+        api_key = self.resolve_api_key(override_key)
+        if not api_key:
+            demo = self.get_demo_checkup_results()
+            return {"seoul-gangnam": demo}, {
+                "state": "demo",
+                "auth_configured": False,
+                "regions_requested": len(region_slugs),
+                "regions_loaded": 1,
+                "regions_failed": max(0, len(region_slugs) - 1),
+                "week_start": str(demo.get("week_start") or ""),
+                "week_refresh_history": list(self._week_refresh_history),
+                "error_kind": "no_key",
+                "error_message": "GENRANK_API_KEY가 연결되지 않아 강남 오프라인 데모 1개 지역만 집계했습니다.",
+            }
+
+        latest_week, week_changed = self.sync_latest_week(api_key, language=language)
+        loaded: dict[str, dict[str, Any]] = {}
+        failed_regions: list[str] = []
+        any_stale = False
+        observed_week = latest_week
+
+        def _load_one(rslug: str) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
+            q_slug = f"services-health-checkup--{rslug}"
+            url = self.build_url("question_results", path_params={"slug": q_slug}, query={"language": language})
+            data, d = self.fetch_with_stale_fallback(
+                url, api_key, expected_week=latest_week, validate_question=True, timeout_override=5.5
+            )
+            return rslug, data, d
+
+        max_w = min(8, max(1, len(region_slugs)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as pool:
+            futs = [pool.submit(_load_one, rs) for rs in region_slugs]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    rslug, data, d = fut.result()
+                except Exception:
+                    continue
+                if data is not None:
+                    loaded[rslug] = data
+                    if d.get("state") == "stale":
+                        any_stale = True
+                    wk = str(d.get("week_start") or "")
+                    if wk and (not observed_week or wk > observed_week):
+                        observed_week = wk
+                else:
+                    failed_regions.append(rslug)
+
+        if not loaded:
+            return {}, {
+                "state": "network",
+                "auth_configured": True,
+                "regions_requested": len(region_slugs),
+                "regions_loaded": 0,
+                "regions_failed": len(region_slugs),
+                "week_start": observed_week,
+                "week_changed": week_changed,
+                "week_refresh_history": list(self._week_refresh_history),
+                "error_kind": "network",
+                "error_message": "전국 지역 GenRank 응답을 불러오지 못했습니다.",
+            }
+
+        state = "stale" if any_stale else "live"
+        return loaded, {
+            "state": state,
+            "auth_configured": True,
+            "regions_requested": len(region_slugs),
+            "regions_loaded": len(loaded),
+            "regions_failed": len(failed_regions),
+            "failed_regions": sorted(failed_regions),
+            "week_start": observed_week,
+            "week_changed": week_changed,
+            "week_refresh_history": list(self._week_refresh_history),
+            "error_kind": "partial" if failed_regions else None,
+            "error_message": f"{len(failed_regions)}개 지역 응답 지연" if failed_regions else None,
+        }
 
     def list_cached_center_urls(self) -> list[str]:
         """Return verified /e/{region}/{slug} paths discovered from healthy cached regional responses."""
