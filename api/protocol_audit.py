@@ -339,21 +339,33 @@ def audit_question_responses(
 
         resp_centers: list[str] = []
         resp_slugs: list[str] = []
+        rank1_confirmed = False
         raw_ents = resp.get("entities")
         if isinstance(raw_ents, list):
             ranked_ents: list[tuple[int, int, dict[str, Any]]] = []
+            explicit_ranks: list[int] = []
             for e_idx, ent in enumerate(raw_ents):
                 if not isinstance(ent, dict):
                     continue
                 ename = str(ent.get("name") or "").strip()
                 if not ename:
                     continue
-                try:
-                    rk_val = int(ent.get("rank") or 999)
-                except (TypeError, ValueError):
-                    rk_val = 999
+                raw_rk = ent.get("rank")
+                rk_val = 999
+                if raw_rk is not None and not isinstance(raw_rk, bool):
+                    try:
+                        parsed_rk = int(raw_rk)
+                        if parsed_rk >= 1:
+                            rk_val = parsed_rk
+                            explicit_ranks.append(parsed_rk)
+                    except (TypeError, ValueError):
+                        pass
                 ranked_ents.append((rk_val, e_idx, ent))
             ranked_ents.sort(key=lambda item: (item[0], item[1]))
+            # Rank #1 is confirmed ONLY if no explicit rank fields exist (positional order)
+            # OR an explicit rank==1 entity is present (never promote rank==2 when rank==1 is missing/null).
+            if ranked_ents:
+                rank1_confirmed = (not explicit_ranks) or (1 in explicit_ranks)
 
             for rk_val, _, ent in ranked_ents:
                 ename = str(ent.get("name") or "").strip()
@@ -392,6 +404,7 @@ def audit_question_responses(
                 "response_excerpt": re.sub(r"\s+", " ", rtext)[:360] + ("..." if len(rtext) > 360 else ""),
                 "mentioned_centers": resp_centers[:6],
                 "mentioned_slugs": resp_slugs[:6],
+                "rank1_confirmed": rank1_confirmed,
             }
         )
 
@@ -527,14 +540,15 @@ def audit_question_responses(
         m_slugs = row.get("mentioned_slugs") or []
         m_names = row.get("mentioned_centers") or []
 
-        # Strictly inspect ONLY rank #1 (index 0 of rank-sorted response entities);
-        # NEVER fall through to rank #2 even if rank #1 fell outside the top-12 center list.
-        first_slug = m_slugs[0] if m_slugs else ""
-        first_name = m_names[0] if m_names else ""
+        # Strictly inspect ONLY confirmed rank #1 (index 0 when rank1_confirmed is True);
+        # NEVER promote rank #2 when rank #1 is missing/null or fell outside the top-12 center list.
+        r1_ok = bool(row.get("rank1_confirmed"))
+        first_slug = m_slugs[0] if (r1_ok and m_slugs) else ""
+        first_name = m_names[0] if (r1_ok and m_names) else ""
         chosen = (
             (center_by_slug.get(first_slug.lower()) if first_slug else None)
             or (center_by_name.get(first_name.lower()) if first_name else None)
-        )
+        ) if r1_ok else None
         chosen_has_num = bool(chosen and chosen.get("has_numeric_cutoff") and chosen.get("timing"))
 
         missing_flags: list[str] = []
@@ -556,10 +570,10 @@ def audit_question_responses(
             "response_excerpt": row.get("response_excerpt", row.get("evidence_sentence", "")),
             "missing_flags": missing_flags,
             "mentioned_centers": m_names,
-            "top_center_name": chosen["name"] if chosen else first_name,
+            "top_center_name": chosen["name"] if chosen else (first_name or "1순위 미확정"),
             "chosen_center_slug": chosen["slug"] if chosen else "",
-            "chosen_center_name": chosen["name"] if chosen else first_name,
-            "chosen_is_rank1": bool(first_name or chosen),
+            "chosen_center_name": chosen["name"] if chosen else (first_name or "1순위 미확정"),
+            "chosen_is_rank1": bool(r1_ok and (first_name or chosen)),
             "has_numeric_cutoff": chosen_has_num,
             "timing": chosen["timing"] if chosen_has_num and chosen is not None else None,
             "local_model_url": f"/m/{urllib.parse.quote(row.get('model_slug') or slugify_model_name(row['model_name']), safe='-_')}",

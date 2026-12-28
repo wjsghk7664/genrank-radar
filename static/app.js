@@ -286,7 +286,7 @@
     const modelSplits = Array.isArray(boot.model_water_splits) ? boot.model_water_splits : [];
     let activeModelId = modelSplits.length ? modelSplits[0].model_id : "";
     let comparingAiPreview = false;
-    let savedBookingSlug = "";
+    let previewUnlistedCenter = null;
     let savedWeekStart = "";
     let activePrepProfile = String(boot.prep_profile || "basic").toLowerCase();
     let sipsTaken = 0;
@@ -302,21 +302,15 @@
     // AND the saved hospital still exists in this week's live regional list!
     // Never copy a vanished hospital's date/time onto a different default hospital.
     const urlParams = new URLSearchParams(window.location.search);
-    const savedBookingInitial = safeReadStorageObject(bookingKey);
-    if (typeof savedBookingInitial.centerSlug === "string" && savedBookingInitial.centerSlug.length > 0) {
-      const initMatch = centers.find(function (c) { return c.slug === savedBookingInitial.centerSlug; });
-      if (initMatch) savedBookingSlug = initMatch.slug;
-    }
     let droppedSavedCenterName = "";
     if (!boot.has_explicit_query_center && !urlParams.has("time") && !urlParams.has("date")) {
-      const savedBooking = savedBookingInitial;
+      const savedBooking = safeReadStorageObject(bookingKey);
       if (typeof savedBooking.centerSlug === "string" && savedBooking.centerSlug.length > 0) {
         const matched = centers.find(function (c) { return c.slug === savedBooking.centerSlug; });
         const validTime = typeof savedBooking.examTimeHhmm === "string" && /^\d{2}:\d{2}$/.test(savedBooking.examTimeHhmm);
         const validDate = typeof savedBooking.examDateIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(savedBooking.examDateIso);
         if (matched && validTime && validDate) {
           activeSlug = matched.slug;
-          savedBookingSlug = matched.slug;
           examTimeHhmm = savedBooking.examTimeHhmm;
           examDateIso = savedBooking.examDateIso;
           examDateExplicit = true;
@@ -339,6 +333,15 @@
         }
       }
     }
+
+    // Single coherent snapshot of the page's pre-comparison appointment so AI comparison
+    // never mixes one appointment's hospital with another appointment's date/time/prep.
+    let baseBooking = {
+      centerSlug: activeSlug,
+      examTimeHhmm: examTimeHhmm,
+      examDateIso: examDateIso,
+      prepProfile: activePrepProfile,
+    };
 
     let scrubMin = 1200;
     let isScrubbing = false;
@@ -371,10 +374,16 @@
 
     function persistBooking() {
       const c = getActiveCenter();
-      savedBookingSlug = activeSlug;
+      if (!c || !c.slug) return;
+      baseBooking = {
+        centerSlug: activeSlug,
+        examTimeHhmm: examTimeHhmm,
+        examDateIso: examDateIso,
+        prepProfile: activePrepProfile,
+      };
       safeWriteStorageObject(bookingKey, {
         centerSlug: activeSlug,
-        centerName: c ? c.name : activeSlug,
+        centerName: c.name,
         examTimeHhmm: examTimeHhmm,
         examDateIso: examDateIso,
         prepProfile: activePrepProfile,
@@ -479,19 +488,25 @@
       const fullIcs = document.getElementById("ics-full-stages-link");
       if (fullIcs) {
         const c = getActiveCenter();
-        const prepPart = activePrepProfile === "colon" ? "&prep=colon" : "";
-        fullIcs.setAttribute(
-          "href",
-          "/calendar/last-sip.ics?region=" + encodeURIComponent(boot.region_slug) +
-          "&center=" + encodeURIComponent(c.slug) +
-          "&time=" + encodeURIComponent(examTimeHhmm) +
-          "&date=" + encodeURIComponent(examDateIso) +
-          "&stages=1" + prepPart
-        );
+        if (c && c.slug) {
+          const prepPart = activePrepProfile === "colon" ? "&prep=colon" : "";
+          fullIcs.style.display = "";
+          fullIcs.setAttribute(
+            "href",
+            "/calendar/last-sip.ics?region=" + encodeURIComponent(boot.region_slug) +
+            "&center=" + encodeURIComponent(c.slug) +
+            "&time=" + encodeURIComponent(examTimeHhmm) +
+            "&date=" + encodeURIComponent(examDateIso) +
+            "&stages=1" + prepPart
+          );
+        } else {
+          fullIcs.style.display = "none";
+        }
       }
     }
 
     function getActiveCenter() {
+      if (previewUnlistedCenter) return previewUnlistedCenter;
       return centers.find(function (c) { return c.slug === activeSlug; }) || centers[0];
     }
 
@@ -893,16 +908,20 @@
       }
 
       // 5) Update bottom hospital comparison list + propagate time/date/prep into /e/ and topbar links
-      // Never leak an AI-preview hospital into topbar links (preserve savedBookingSlug when comparing!).
+      // When comparing AI models, topbar links use the atomic pre-comparison baseBooking snapshot so
+      // two different appointments (e.g. saved vs shared) can NEVER cross-contaminate.
       const prepPart = activePrepProfile === "colon" ? "&prep=colon" : "";
       const qs = "?time=" + encodeURIComponent(examTimeHhmm) + "&date=" + encodeURIComponent(examDateIso) + prepPart;
-      const navCenterSlug = comparingAiPreview ? savedBookingSlug : activeSlug;
+      const navSnap = comparingAiPreview
+        ? baseBooking
+        : { centerSlug: activeSlug, examTimeHhmm: examTimeHhmm, examDateIso: examDateIso, prepProfile: activePrepProfile };
+      const navPrepPart = navSnap.prepProfile === "colon" ? "&prep=colon" : "";
       const topQs =
         "?" +
-        (navCenterSlug ? "center=" + encodeURIComponent(navCenterSlug) + "&" : "") +
-        "time=" + encodeURIComponent(examTimeHhmm) +
-        "&date=" + encodeURIComponent(examDateIso) +
-        prepPart;
+        (navSnap.centerSlug ? "center=" + encodeURIComponent(navSnap.centerSlug) + "&" : "") +
+        "time=" + encodeURIComponent(navSnap.examTimeHhmm) +
+        "&date=" + encodeURIComponent(navSnap.examDateIso) +
+        navPrepPart;
       document.querySelectorAll(".topbar-links a[href*='#']").forEach(function (a) {
         const href = a.getAttribute("href") || "";
         const hashIdx = href.indexOf("#");
@@ -1058,43 +1077,50 @@
 
       if (actionStrip) {
         clearNode(actionStrip);
-        const icsA = document.createElement("a");
-        icsA.id = "ics-download-link";
-        icsA.setAttribute("href", icsUrl);
-
         const offA = document.createElement("a");
         offA.id = "official-guide-link";
         offA.setAttribute("href", c.official_url || c.official_search_url);
         offA.setAttribute("target", "_blank");
         offA.setAttribute("rel", "noopener");
 
-        if (res.hasNumeric) {
-          icsA.className = "btn-primary";
-          icsA.textContent = "물 마감·예약 캘린더(.ics) 저장";
-          offA.className = "btn-outline";
-          offA.textContent = "병원 공식 안내문 원문 ↗";
-          actionStrip.appendChild(icsA);
+        if (!c.slug) {
+          // Unlisted or unconfirmed AI rank-1 hospital: disable calendar/share so previous hospital links never linger
+          offA.className = "btn-primary";
+          offA.textContent = "이 병원 공식 금식 안내문 찾기 ↗";
           actionStrip.appendChild(offA);
         } else {
-          offA.className = "btn-primary";
-          offA.textContent = c.identity_verified ? "병원 공식 안내문 직접 확인 ↗" : "이 병원 공식 금식 안내문 찾기 ↗";
-          icsA.className = "btn-outline";
-          icsA.textContent = "검진 예약 일정(.ics) 저장";
-          actionStrip.appendChild(offA);
-          actionStrip.appendChild(icsA);
-        }
+          const icsA = document.createElement("a");
+          icsA.id = "ics-download-link";
+          icsA.setAttribute("href", icsUrl);
 
-        const shareBtn = document.createElement("button");
-        shareBtn.type = "button";
-        shareBtn.id = "share-card-btn";
-        shareBtn.className = "btn-outline";
-        shareBtn.textContent = "부모님·가족에게 시간표 공유";
-        shareBtn.setAttribute("data-share-url", shareUrl);
-        shareBtn.setAttribute("data-share-title", c.name + " 건강검진 물 마감 시간표");
-        shareBtn.addEventListener("click", function () {
-          handleShare(shareBtn);
-        });
-        actionStrip.appendChild(shareBtn);
+          if (res.hasNumeric) {
+            icsA.className = "btn-primary";
+            icsA.textContent = "물 마감·예약 캘린더(.ics) 저장";
+            offA.className = "btn-outline";
+            offA.textContent = "병원 공식 안내문 원문 ↗";
+            actionStrip.appendChild(icsA);
+            actionStrip.appendChild(offA);
+          } else {
+            offA.className = "btn-primary";
+            offA.textContent = c.identity_verified ? "병원 공식 안내문 직접 확인 ↗" : "이 병원 공식 금식 안내문 찾기 ↗";
+            icsA.className = "btn-outline";
+            icsA.textContent = "검진 예약 일정(.ics) 저장";
+            actionStrip.appendChild(offA);
+            actionStrip.appendChild(icsA);
+          }
+
+          const shareBtn = document.createElement("button");
+          shareBtn.type = "button";
+          shareBtn.id = "share-card-btn";
+          shareBtn.className = "btn-outline";
+          shareBtn.textContent = "부모님·가족에게 시간표 공유";
+          shareBtn.setAttribute("data-share-url", shareUrl);
+          shareBtn.setAttribute("data-share-title", c.name + " 건강검진 물 마감 시간표");
+          shareBtn.addEventListener("click", function () {
+            handleShare(shareBtn);
+          });
+          actionStrip.appendChild(shareBtn);
+        }
       }
 
       if (bookingNote) {
@@ -1148,14 +1174,40 @@
         const mid = btn.getAttribute("data-model-id") || "";
         const mObj = modelSplits.find(function (m) { return m.model_id === mid; });
         if (!mObj) return;
+        if (!comparingAiPreview) {
+          baseBooking = {
+            centerSlug: activeSlug,
+            examTimeHhmm: examTimeHhmm,
+            examDateIso: examDateIso,
+            prepProfile: activePrepProfile,
+          };
+        }
         activeModelId = mid;
         comparingAiPreview = true;
+        sipsTaken = 0;
         renderModelXray(mObj);
         if (mObj.chosen_center_slug) {
+          previewUnlistedCenter = null;
           activeSlug = mObj.chosen_center_slug;
-          sipsTaken = 0;
-          renderAll();
+        } else {
+          const fallbackName = mObj.chosen_center_name || (mObj.model_name + " 추천 기관");
+          previewUnlistedCenter = {
+            slug: "",
+            name: fallbackName,
+            list_order: 0,
+            mentions: null,
+            eligible_models: 0,
+            identity_verified: false,
+            has_numeric_cutoff: false,
+            period_summary: "1순위 미확정 또는 상위 목록 외 기관 — 추정 시각을 표시하지 않습니다",
+            official_url: "",
+            official_search_url: "https://search.naver.com/search.naver?query=" + encodeURIComponent(fallbackName + " 건강검진 금식 유의사항"),
+            official_quote: "이 AI 응답에서 확정된 1순위 병원이 이번 주 상세 비교 목록(상위 12곳)에 없거나 순위가 확정되지 않아 숫자 마감 시각을 표시하지 않습니다. 예약 병원의 공식 안내문을 직접 확인해 주세요.",
+            med_notice: "복용 중인 혈압약·당뇨약·인슐린·항혈전제는 임의로 중단·변경하지 말고 처방 의료진과 예약 병원에 확인하세요.",
+            genrank_url: mObj.local_model_url || "/nationwide",
+          };
         }
+        renderAll();
         vibrateBrief(20);
         if (soundEnabled) playWaterTone("refill");
       });
@@ -1247,6 +1299,7 @@
     document.querySelectorAll(".chip-btn[data-center-slug]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeSlug = btn.getAttribute("data-center-slug") || activeSlug;
+        previewUnlistedCenter = null;
         sipsTaken = 0;
         comparingAiPreview = false;
         restoredBooking = false;

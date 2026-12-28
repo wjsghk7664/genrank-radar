@@ -561,10 +561,7 @@ class GenRankClient:
                 "error_message": "전국 지역 GenRank 응답을 불러오지 못했습니다.",
             }
 
-        raw_weeks = [
-            str(d.get("week_start") or (d.get("meta") or {}).get("week_start") or "").strip()
-            for d in loaded.values()
-        ]
+        raw_weeks = [self._extract_week(d) for d in loaded.values()]
         observed_weeks = {w for w in raw_weeks if w}
         has_missing_week = any(not w for w in raw_weeks)
         if (

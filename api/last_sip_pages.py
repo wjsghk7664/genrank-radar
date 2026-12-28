@@ -420,8 +420,17 @@ def render_region_or_home_page(
     disc = audit["divergence_discovery"]
     ai_sp = audit.get("ai_model_spread") or {}
     model_splits = audit.get("model_water_splits") or []
+    prep_norm = (prep_profile or "basic").strip().lower()
+    if prep_norm not in ("basic", "colon", "meds"):
+        prep_norm = "basic"
+    is_colon = prep_norm == "colon"
 
-    if ai_sp.get("has_spread") and ai_sp.get("earliest_model") and ai_sp.get("latest_model"):
+    if is_colon:
+        hero_sub = (
+            "대장내시경 포함 검진은 장정결제 복용과 식이·물 마감 시각이 일반 검진 기준과 크게 다릅니다. "
+            "예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
+        )
+    elif ai_sp.get("has_spread") and ai_sp.get("earliest_model") and ai_sp.get("latest_model"):
         em = ai_sp["earliest_model"]
         lm = ai_sp["latest_model"]
         sp_txt = f"{ai_sp['spread_hours']:.1f}".rstrip("0").rstrip(".")
@@ -460,7 +469,7 @@ def render_region_or_home_page(
     )
     for m_sp in model_splits:
         is_m_act = default_model_split is not None and m_sp["model_id"] == default_model_split["model_id"]
-        if m_sp.get("has_numeric_cutoff") and m_sp.get("timing"):
+        if not is_colon and m_sp.get("has_numeric_cutoff") and m_sp.get("timing"):
             m_tag = _short_clock(m_sp["timing"]["water_label_ko"])
         else:
             m_tag = "원문 확인"
@@ -557,10 +566,12 @@ def render_region_or_home_page(
     center_chips = []
     for c in centers[:12]:
         is_act = c["slug"] == active["slug"]
-        unv_cls = "" if c["has_numeric_cutoff"] else " unverified"
+        unv_cls = "" if (not is_colon and c["has_numeric_cutoff"]) else " unverified"
         act_cls = " active" if is_act else ""
         pressed = "true" if is_act else "false"
-        if c["has_numeric_cutoff"] and c["timing"]:
+        if is_colon:
+            chip_label = f"{c['name']} · 대장내시경 확인"
+        elif c["has_numeric_cutoff"] and c["timing"]:
             chip_label = f"{c['name']} · {_short_clock(c['timing']['water_label_ko'])}"
         elif c["identity_verified"]:
             chip_label = f"{c['name']} · 조건형 확인"
@@ -581,7 +592,6 @@ def render_region_or_home_page(
             f'data-exam-time="{t_str}" aria-pressed="{"true" if is_sel else "false"}">{_e(lbl)}</button>'
         )
 
-    is_colon = (prep_profile or "basic").strip().lower() == "colon"
     appt_q: dict[str, str] = {"time": exam_time_hhmm, "date": exam_date_iso}
     ics_q: dict[str, str] = {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
     if is_colon:
@@ -686,7 +696,14 @@ def render_region_or_home_page(
 
     center_rows = []
     for c in centers:
-        if c["has_numeric_cutoff"] and c["timing"]:
+        if is_colon:
+            cut_str = "대장내시경 별도 안내 확인 필요"
+            off_link = (
+                f'<a href="{_e(c["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문</a>'
+                if c.get("official_url")
+                else f'<a href="{_e(c["official_search_url"])}" target="_blank" rel="noopener">안내문 검색</a>'
+            )
+        elif c["has_numeric_cutoff"] and c["timing"]:
             cut_str = f"공식 물 마감({exam_time_ko} 기준): {c['timing']['water_label_ko']}"
             off_link = f'<a href="{_e(c["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문</a>'
         elif c["identity_verified"]:
@@ -819,9 +836,9 @@ def render_region_or_home_page(
         <span class="section-meta" id="week-watch-pill">저장 시 {_e(wk_ko)} 기준 변동 감시</span>
       </div>
       <div class="exam-type-bar" role="group" aria-label="내 검진 유형 선택">
-        <button type="button" class="time-pill active" data-prep-profile="basic" aria-pressed="true">기본·위내시경</button>
-        <button type="button" class="time-pill" data-prep-profile="colon" aria-pressed="false">대장내시경 포함</button>
-        <button type="button" class="time-pill" data-prep-profile="meds" aria-pressed="false">혈압·당뇨·항혈전제 복용</button>
+        <button type="button" class="time-pill{' active' if prep_norm == 'basic' else ''}" data-prep-profile="basic" aria-pressed="{'true' if prep_norm == 'basic' else 'false'}">기본·위내시경</button>
+        <button type="button" class="time-pill{' active' if prep_norm == 'colon' else ''}" data-prep-profile="colon" aria-pressed="{'true' if prep_norm == 'colon' else 'false'}">대장내시경 포함</button>
+        <button type="button" class="time-pill{' active' if prep_norm == 'meds' else ''}" data-prep-profile="meds" aria-pressed="{'true' if prep_norm == 'meds' else 'false'}">혈압·당뇨·항혈전제 복용</button>
       </div>
       <ol class="pass-grid" id="pass-stage-grid">
         <li class="pass-step" data-stage="d7">

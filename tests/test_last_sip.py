@@ -717,6 +717,10 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         h_reg_c = b_reg_c.decode("utf-8")
         self.assertIn("대장내시경 별도 안내 확인 필요", h_reg_c)
         self.assertNotIn("검진 12시간 전부터 금식", h_reg_c)
+        # Round 3 P0-1: SSR hero, model pills, hospital chips, and comparison list MUST NOT leak regular cutoffs
+        self.assertNotIn("공식 물 마감(오전 9:00 기준)", h_reg_c)
+        self.assertNotIn("KMI 한국의학연구소 강남검진센터 · 오후 8:00", h_reg_c)
+        self.assertIn('data-prep-profile="colon" aria-pressed="true"', h_reg_c)
 
         c_det_c, _, b_det_c = self._get(
             f"/e/seoul-gangnam/{snuh_slug}?time=09:00&date=2027-01-10&prep=colon"
@@ -822,6 +826,48 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertEqual(sp_m6["chosen_center_slug"], "")
         self.assertFalse(sp_m6["has_numeric_cutoff"])
         self.assertIsNone(sp_m6["timing"])
+
+        # Round 3 P0-3B: Missing rank (null) on first item alongside explicit rank=2 MUST NOT promote rank=2!
+        raw_null_r1 = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "GPT"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "KMI, 서울대 추천",
+                    "entities": [
+                        {"id": "e1", "slug": "kmi-한국의학연구소-강남검진센터-seoul-gangnam", "name": "KMI 한국의학연구소 강남검진센터", "rank": None},
+                        {"id": "e2", "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 2},
+                    ],
+                }
+            ],
+        }
+        a_nr1 = audit_question_responses(raw_null_r1, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
+        sp_nr1 = a_nr1["model_water_splits"][0]
+        self.assertFalse(sp_nr1["chosen_is_rank1"])
+        self.assertEqual(sp_nr1["chosen_center_slug"], "")
+        self.assertFalse(sp_nr1["has_numeric_cutoff"])
+        self.assertIsNone(sp_nr1["timing"])
+
+        # Round 3 P1-4: Malformed non-dict `meta` (e.g. ["x"]) in one region MUST NOT crash nationwide fetch!
+        td_m, cdir_m = _make_cache_dir()
+        try:
+            def _fetch_bad_meta(url: str, headers: dict[str, str]) -> dict:
+                if "/runs" in url:
+                    return {"runs": [{"week_start": "2026-12-27"}]}
+                if "busan" in url:
+                    return {"responses": [{"model_id": "m1", "status": "ok", "response_text": "test"}], "meta": ["x"]}
+                return raw_pm
+
+            cm = GenRankClient(api_key="test-key", fetcher=_fetch_bad_meta, cache_dir=cdir_m)
+            loaded_m, diag_m = cm.get_nationwide_checkup_results(["seoul-gangnam", "busan"])
+            self.assertEqual(len(loaded_m), 2)
+            self.assertEqual(diag_m["state"], "stale")
+        finally:
+            if td_m is not None:
+                td_m.cleanup()
 
         # P1-3: Different OR missing week_start across regions MUST be isolated into lagged_regions (never mixed!)
         raw_old = dict(raw_pm, week_start="2026-12-20")
