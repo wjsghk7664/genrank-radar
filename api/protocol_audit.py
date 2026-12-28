@@ -1,0 +1,669 @@
+"""Empirical GenRank AI-answer auditor + strict 1st-party hospital protocol matcher for 《마지막 한 모금》.
+
+Strict medical & data integrity guarantees:
+1. Branch & region-scoped matching only: `allowed_regions` + `exclude_keywords` prevent
+   cross-branch errors (e.g., 분당서울대병원 is NEVER matched to 서울대병원 강남센터).
+2. `identity_verified` (found official page) is strictly separated from `water_rule_type`
+   (`exact_clock` | `hours_before` | `min_clock_and_hours` | `conditional` | `unverified`).
+   Numeric water cutoff times are ONLY generated when an unambiguous official rule exists
+   for the exact selected exam period (AM vs PM).
+3. Unified integer minute timeline (`HH:MM`, e.g., 09:00 = 540, 13:30 = 810) and explicit
+   KST exam date (`YYYY-MM-DD`) shared identically across SSR, JS, `/card`, and `.ics`.
+4. Honest GenRank denominator: ONLY `status == "ok"` AND non-empty `str` `response_text`
+   are counted as `eligible_responses`; mentions are NEVER fabricated if response entities
+   are absent (`mentions = None`).
+5. RFC 5545 compliant `.ics` using UTC `Z` timestamps, UTF-8 75-octet line folding,
+   proper TEXT escaping, and deduplicated events when dinner & water cutoffs coincide.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+PROTOCOLS_PATH = APP_ROOT / "data" / "hospital_protocols.json"
+GENRANK_WEB_ROOT = "https://www.genrank.com/ko-kr"
+KST = dt.timezone(dt.timedelta(hours=9))
+
+FEATURED_REGIONS: list[dict[str, str]] = [
+    {"slug": "seoul-gangnam", "name_ko": "강남", "group": "서울"},
+    {"slug": "seoul-songpa", "name_ko": "송파", "group": "서울"},
+    {"slug": "seoul-mapo", "name_ko": "마포", "group": "서울"},
+    {"slug": "seoul-yeongdeungpo", "name_ko": "영등포", "group": "서울"},
+    {"slug": "seoul-nowon", "name_ko": "노원", "group": "서울"},
+    {"slug": "seoul-gwangjin", "name_ko": "건대", "group": "서울"},
+    {"slug": "gg-bundang", "name_ko": "분당", "group": "경기"},
+    {"slug": "gg-suwon", "name_ko": "수원", "group": "경기"},
+    {"slug": "busan", "name_ko": "부산", "group": "광역시"},
+    {"slug": "busan-haeundae", "name_ko": "해운대", "group": "광역시"},
+    {"slug": "daegu", "name_ko": "대구", "group": "광역시"},
+    {"slug": "incheon", "name_ko": "인천", "group": "광역시"},
+    {"slug": "daejeon", "name_ko": "대전", "group": "광역시"},
+    {"slug": "sejong", "name_ko": "세종", "group": "광역시"},
+    {"slug": "gwangju", "name_ko": "광주", "group": "광역시"},
+    {"slug": "jeju", "name_ko": "제주", "group": "지방"},
+]
+
+ALLOWED_EXAM_TIMES: tuple[str, ...] = ("08:00", "09:00", "10:00", "13:30")
+CLASSIFICATION_VERSION = "2026.12-v2"
+
+# Strict 4-way classification regexes (water-specific vs fasting-specific vs generic vs none)
+# Guard against appointment-time false positives like "오전 9시 예약, 금식 여부는 문의하세요"
+_TIME_TOKEN = r"(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?(?!\s*(?:예약|방문|접수|도착))|\d{1,2}:\d{2}(?!\s*(?:예약|방문|접수|도착))|\d{1,2}\s*시간|자정|밤\s*12\s*시)"
+_RE_WATER_SPECIFIC = re.compile(
+    rf"(?:물|수분|생수)[^.,\n?!]{{0,18}}{_TIME_TOKEN}|{_TIME_TOKEN}[^.,\n?!]{{0,18}}(?:물|수분|생수)"
+)
+_RE_FASTING_SPECIFIC = re.compile(
+    rf"(?:금식|공복)(?!\s*(?:여부|필요))[^.,\n?!]{{0,18}}{_TIME_TOKEN}|{_TIME_TOKEN}[^.,\n?!]{{0,18}}(?:금식|공복)(?!\s*(?:여부|필요))"
+)
+_RE_GENERIC_PREP = re.compile(
+    r"(?:금식|공복|물[^\n.]{0,12}(?:삼가|금지|마시지|섭취)|준비사항)"
+)
+_RE_MEDICATION = re.compile(
+    r"(?:혈압약|고혈압약|당뇨약|인슐린|아스피린|항혈전제|항응고제|와파린|메트포민|식욕억제제)"
+)
+
+
+def load_protocol_registry() -> dict[str, Any]:
+    with PROTOCOLS_PATH.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def parse_exam_time_hhmm(raw: str | None, default: str = "09:00") -> tuple[int, int, str]:
+    """Parse strict HH:MM string (e.g., '09:00', '13:30'). Raises ValueError on invalid input."""
+    val = (raw if raw is not None else default).strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", val)
+    if not m:
+        raise ValueError(f"유효한 검진 시각 형식(HH:MM)이 아닙니다: {val}")
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (6 <= hh <= 17 and 0 <= mm <= 59):
+        raise ValueError(f"지원하는 검진 예약 시각 범위(06:00~17:59)를 벗어났습니다: {val}")
+    return hh, mm, f"{hh:02d}:{mm:02d}"
+
+
+def parse_exam_date_iso(raw: str | None, now_kst: dt.datetime | None = None) -> tuple[dt.date, bool]:
+    """Parse explicit YYYY-MM-DD exam date. Returns (date, is_explicit). Raises ValueError on invalid format."""
+    if raw is None or not raw.strip():
+        cur = now_kst or dt.datetime.now(KST)
+        # If past midnight but before 11:00 KST, default preview is today; otherwise tomorrow
+        default_day = cur.date() if cur.hour < 11 else (cur.date() + dt.timedelta(days=1))
+        return default_day, False
+    try:
+        parsed = dt.date.fromisoformat(raw.strip()[:10])
+    except ValueError as exc:
+        raise ValueError(f"유효한 예약 날짜 형식(YYYY-MM-DD)이 아닙니다: {raw}") from exc
+    return parsed, True
+
+
+def format_korean_clock(hh: int, mm: int) -> str:
+    ampm = "오전" if hh < 12 else "오후"
+    h12 = 12 if hh in (0, 12) else (hh - 12 if hh > 12 else hh)
+    return f"{ampm} {h12}:{mm:02d}"
+
+
+def format_axis_minutes_ko(axis_min: int) -> str:
+    """Format integer minutes on 0..2880 axis (0 = prev day 00:00, 1440 = exam day 00:00)."""
+    if axis_min == 1440:
+        return "전날 자정 00:00"
+    day_lbl = "검진 당일" if axis_min >= 1440 else "검진 전날"
+    rem = axis_min % 1440
+    return f"{day_lbl} {format_korean_clock(rem // 60, rem % 60)}"
+
+
+def week_start_to_iso_label(week_start: str) -> str:
+    if not week_start:
+        return ""
+    try:
+        d = dt.date.fromisoformat(week_start[:10])
+        iso = (d + dt.timedelta(days=1)).isocalendar()
+        return f"{iso.year}-{iso.week:02d}"
+    except Exception:
+        return ""
+
+
+def genrank_regional_category_url(region_slug: str) -> str:
+    return f"{GENRANK_WEB_ROOT}/c/services-health-checkup/r/{urllib.parse.quote(region_slug, safe='-_')}"
+
+
+def genrank_regional_question_url(region_slug: str) -> str:
+    return f"{GENRANK_WEB_ROOT}/q/services-health-checkup--{urllib.parse.quote(region_slug, safe='-_')}"
+
+
+def genrank_entity_url(entity_slug: str) -> str:
+    return f"{GENRANK_WEB_ROOT}/e/{urllib.parse.quote(entity_slug, safe='-_')}"
+
+
+def match_official_protocol(
+    entity_name: str,
+    region_slug: str,
+    protocols: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Strictly match a live GenRank entity ONLY when region, branch keywords, and exclusions all pass."""
+    low = (entity_name or "").lower().replace(" ", "")
+    if not low or not region_slug:
+        return None
+    best: tuple[int, dict[str, Any]] | None = None
+    for proto in protocols:
+        allowed_regions = proto.get("allowed_regions") or []
+        if region_slug not in allowed_regions:
+            continue
+        excludes = proto.get("exclude_keywords") or []
+        if any(ex.lower().replace(" ", "") in low for ex in excludes if ex):
+            continue
+        for kw in proto.get("match_keywords") or []:
+            kw_norm = kw.lower().replace(" ", "")
+            if kw_norm and kw_norm in low:
+                if best is None or len(kw_norm) > best[0]:
+                    best = (len(kw_norm), proto)
+    return best[1] if best else None
+
+
+def compute_water_cutoff_for_exam(
+    protocol: dict[str, Any],
+    exam_hour: int = 9,
+    exam_minute: int = 0,
+) -> dict[str, Any] | None:
+    """Compute exact integer-minute cutoffs ONLY when an unambiguous verified rule exists for this period."""
+    is_pm = exam_hour >= 12
+    exam_axis_min = 1440 + exam_hour * 60 + exam_minute
+    rule_type = str(protocol.get("pm_rule_type" if is_pm else "am_rule_type") or "conditional")
+
+    if rule_type == "exact_clock":
+        w_min = protocol.get("pm_water_min" if is_pm else "am_water_min")
+        d_min = protocol.get("pm_dinner_min" if is_pm else "am_dinner_min")
+        if w_min is None:
+            return None
+        water_axis_min = int(w_min)
+        dinner_axis_min = int(d_min) if d_min is not None else water_axis_min
+    elif rule_type == "hours_before":
+        w_h = protocol.get("pm_water_hours_before" if is_pm else "am_water_hours_before")
+        d_h = protocol.get("pm_dinner_hours_before" if is_pm else "am_dinner_hours_before")
+        if w_h is None:
+            return None
+        water_axis_min = exam_axis_min - int(round(float(w_h) * 60))
+        dinner_axis_min = exam_axis_min - int(round(float(d_h or w_h) * 60))
+    elif rule_type == "min_clock_and_hours":
+        clk = protocol.get("am_water_clock_min")
+        min_h = protocol.get("am_min_fast_hours")
+        d_min = protocol.get("am_dinner_min")
+        if clk is None or min_h is None:
+            return None
+        water_axis_min = min(int(clk), exam_axis_min - int(round(float(min_h) * 60)))
+        dinner_axis_min = int(d_min) if d_min is not None else water_axis_min
+    else:
+        # 'conditional' or 'unverified' -> NEVER fabricate numeric cutoff time!
+        return None
+
+    fast_min = exam_axis_min - water_axis_min
+    return {
+        "rule_type": rule_type,
+        "dinner_axis_min": dinner_axis_min,
+        "water_axis_min": water_axis_min,
+        "exam_axis_min": exam_axis_min,
+        "dinner_label_ko": format_axis_minutes_ko(dinner_axis_min),
+        "water_label_ko": format_axis_minutes_ko(water_axis_min),
+        "exam_label_ko": format_axis_minutes_ko(exam_axis_min),
+        "water_fast_hours": round(fast_min / 60.0, 1),
+        "is_pm_exam": is_pm,
+    }
+
+
+def _classify_response_text(rtext: str) -> tuple[str, str, str]:
+    """Return (verdict_code, verdict_ko, matched_evidence_sentence)."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", rtext) if s.strip()]
+    for sent in sentences:
+        if _RE_WATER_SPECIFIC.search(sent):
+            return "water_specific", "물 마감 구체 시각 언급", sent[:160]
+    for sent in sentences:
+        if _RE_FASTING_SPECIFIC.search(sent):
+            return "fasting_specific", "금식 시간만 언급(물 시각 별도 미명시)", sent[:160]
+    for sent in sentences:
+        if _RE_GENERIC_PREP.search(sent):
+            return "generic", "일반 금식·준비 언급(구체 시각 없음)", sent[:160]
+    first = re.sub(r"\s+", " ", rtext)[:160]
+    return "none", "금식·물 기준 미언급", first + ("..." if len(rtext) > 160 else "")
+
+
+def audit_question_responses(
+    q_results: dict[str, Any],
+    region_slug: str,
+    region_name_ko: str,
+    exam_hour: int = 9,
+    exam_minute: int = 0,
+    exam_date: dt.date | None = None,
+    exam_date_explicit: bool = False,
+    now_kst: dt.datetime | None = None,
+) -> dict[str, Any]:
+    """Audit live GenRank /questions/{slug}/results with strict validation and zero fabricated counts."""
+    registry = load_protocol_registry()
+    protocols = registry.get("hospitals", [])
+    safety_notice = registry.get("safety_notice", "예약 병원의 안내문이 우선합니다. 약 복용은 임의로 변경하지 마세요.")
+    unified_med_notice = registry.get(
+        "unified_med_notice",
+        "복용 중인 혈압약·당뇨약·인슐린·항혈전제가 있다면 검사 전 처방 의료진과 예약 병원에 복용 여부를 확인하세요. 임의로 중단하거나 변경하지 마세요.",
+    )
+
+    if not isinstance(q_results, dict):
+        q_results = {}
+    question_obj = q_results.get("question")
+    if not isinstance(question_obj, dict):
+        question_obj = {}
+    meta_obj = q_results.get("meta")
+    if not isinstance(meta_obj, dict):
+        meta_obj = {}
+
+    q_slug = str(question_obj.get("slug") or f"services-health-checkup--{region_slug}")
+    q_text = str(question_obj.get("text") or f"{region_name_ko} 건강검진 센터 추천해 줘")
+    # Never fabricate a fallback date when week_start is absent
+    week_start = str(q_results.get("week_start") or meta_obj.get("week_start") or "").strip()
+    measured_at = str(meta_obj.get("measured_at") or "").strip()
+
+    models_map: dict[str, str] = {}
+    raw_models = q_results.get("models")
+    if isinstance(raw_models, list):
+        for m in raw_models:
+            if isinstance(m, dict) and m.get("model_id"):
+                models_map[str(m["model_id"])] = str(m.get("name") or m["model_id"])
+
+    raw_responses = q_results.get("responses")
+    if not isinstance(raw_responses, list):
+        raw_responses = []
+
+    eligible_count = 0
+    excluded_count = 0
+    water_specific_count = 0
+    fasting_specific_count = 0
+    generic_count = 0
+    none_count = 0
+    medication_count = 0
+
+    response_audit_rows: list[dict[str, Any]] = []
+    entity_records: dict[str, dict[str, Any]] = {}
+
+    for resp in raw_responses:
+        if not isinstance(resp, dict):
+            excluded_count += 1
+            continue
+        status_raw = resp.get("status")
+        rtext_raw = resp.get("response_text")
+        mid = str(resp.get("model_id") or "")
+        mname = models_map.get(mid, mid or "AI 서비스")
+
+        # Strict inclusion rule: status MUST explicitly be "ok" and response_text MUST be a non-empty str
+        if status_raw != "ok" or not isinstance(rtext_raw, str) or not rtext_raw.strip():
+            excluded_count += 1
+            response_audit_rows.append(
+                {
+                    "model_id": mid,
+                    "model_name": mname,
+                    "status": str(status_raw or "missing"),
+                    "eligible": False,
+                    "verdict_code": "excluded",
+                    "verdict_ko": "분모 제외(비정상·빈 응답)",
+                    "medication_mentioned": False,
+                    "evidence_sentence": "응답 상태가 정상이 아니거나 본문이 비어 있어 집계 분모에서 제외했습니다.",
+                    "mentioned_centers": [],
+                }
+            )
+            continue
+
+        rtext = rtext_raw.strip()
+        eligible_count += 1
+        v_code, v_ko, ev_sent = _classify_response_text(rtext)
+        if v_code == "water_specific":
+            water_specific_count += 1
+        elif v_code == "fasting_specific":
+            fasting_specific_count += 1
+        elif v_code == "generic":
+            generic_count += 1
+        else:
+            none_count += 1
+
+        has_med = bool(_RE_MEDICATION.search(rtext))
+        if has_med:
+            medication_count += 1
+
+        resp_centers: list[str] = []
+        raw_ents = resp.get("entities")
+        if isinstance(raw_ents, list):
+            for ent in raw_ents:
+                if not isinstance(ent, dict):
+                    continue
+                ename = str(ent.get("name") or "").strip()
+                eslug = str(ent.get("slug") or "").strip()
+                eid = str(ent.get("id") or eslug or ename)
+                if not ename:
+                    continue
+                resp_centers.append(ename)
+                rec = entity_records.setdefault(
+                    eid,
+                    {
+                        "id": eid,
+                        "slug": eslug or ename,
+                        "name": ename,
+                        "mentions": 0,
+                        "models": [],
+                        "best_rank": 999,
+                    },
+                )
+                rec["mentions"] += 1
+                if mname not in rec["models"]:
+                    rec["models"].append(mname)
+                try:
+                    rk = int(ent.get("rank") or 999)
+                    if rk < rec["best_rank"]:
+                        rec["best_rank"] = rk
+                except (TypeError, ValueError):
+                    pass
+
+        response_audit_rows.append(
+            {
+                "model_id": mid,
+                "model_name": mname,
+                "status": "ok",
+                "eligible": True,
+                "verdict_code": v_code,
+                "verdict_ko": v_ko,
+                "medication_mentioned": has_med,
+                "evidence_sentence": ev_sent,
+                "mentioned_centers": resp_centers[:6],
+            }
+        )
+
+    # If response-level entities were absent, use top-level `entities` WITHOUT fabricating mention counts!
+    if not entity_records:
+        top_ents = q_results.get("entities")
+        if isinstance(top_ents, list):
+            for idx, ent in enumerate(top_ents, start=1):
+                if not isinstance(ent, dict) or not ent.get("name"):
+                    continue
+                eid = str(ent.get("id") or ent.get("slug") or ent["name"])
+                entity_records[eid] = {
+                    "id": eid,
+                    "slug": str(ent.get("slug") or ent["name"]),
+                    "name": str(ent["name"]),
+                    "mentions": None,
+                    "models": [],
+                    "best_rank": idx,
+                }
+
+    sorted_entities = sorted(
+        entity_records.values(),
+        key=lambda x: (-(x["mentions"] if x["mentions"] is not None else -1), x["best_rank"], x["name"]),
+    )
+
+    is_pm = exam_hour >= 12
+    centers: list[dict[str, Any]] = []
+    exact_timed_centers: list[dict[str, Any]] = []
+
+    for idx, ent in enumerate(sorted_entities[:12], start=1):
+        proto = match_official_protocol(ent["name"], region_slug, protocols)
+        eslug = ent["slug"]
+        naver_map_url = f"https://map.naver.com/p/search/{urllib.parse.quote(ent['name'])}"
+        official_search_url = f"https://search.naver.com/search.naver?query={urllib.parse.quote(ent['name'] + ' 건강검진 유의사항 금식')}"
+
+        if proto is not None:
+            timing = compute_water_cutoff_for_exam(proto, exam_hour=exam_hour, exam_minute=exam_minute)
+            period_rule_type = str(proto.get("pm_rule_type" if is_pm else "am_rule_type") or "conditional")
+            period_summary = str(proto.get("pm_summary" if is_pm else "am_summary") or "")
+            c_obj = {
+                "list_order": idx,
+                "id": ent["id"],
+                "slug": eslug,
+                "name": ent["name"],
+                "mentions": ent["mentions"],
+                "eligible_models": eligible_count,
+                "models": ent["models"],
+                "identity_verified": True,
+                "water_rule_type": period_rule_type if timing is not None else "conditional",
+                "has_numeric_cutoff": timing is not None,
+                "protocol_id": proto["id"],
+                "rule_spec": {
+                    "am_rule_type": proto.get("am_rule_type", "conditional"),
+                    "am_dinner_min": proto.get("am_dinner_min"),
+                    "am_water_min": proto.get("am_water_min"),
+                    "am_water_clock_min": proto.get("am_water_clock_min"),
+                    "am_min_fast_hours": proto.get("am_min_fast_hours"),
+                    "am_dinner_hours_before": proto.get("am_dinner_hours_before"),
+                    "am_water_hours_before": proto.get("am_water_hours_before"),
+                    "am_summary": proto.get("am_summary", ""),
+                    "pm_rule_type": proto.get("pm_rule_type", "conditional"),
+                    "pm_dinner_min": proto.get("pm_dinner_min"),
+                    "pm_water_min": proto.get("pm_water_min"),
+                    "pm_dinner_hours_before": proto.get("pm_dinner_hours_before"),
+                    "pm_water_hours_before": proto.get("pm_water_hours_before"),
+                    "pm_summary": proto.get("pm_summary", ""),
+                },
+                "official_url": proto["official_url"],
+                "official_quote": proto["official_quote"],
+                "period_summary": period_summary,
+                "exam_scope": proto.get("exam_scope", ""),
+                "med_notice": unified_med_notice,
+                "timing": timing,
+                "genrank_url": genrank_entity_url(eslug),
+                "local_url": f"/e/{urllib.parse.quote(region_slug, safe='-_')}/{urllib.parse.quote(eslug, safe='-_')}",
+                "naver_map_url": naver_map_url,
+                "official_search_url": official_search_url,
+            }
+            if timing is not None:
+                exact_timed_centers.append(c_obj)
+        else:
+            c_obj = {
+                "list_order": idx,
+                "id": ent["id"],
+                "slug": eslug,
+                "name": ent["name"],
+                "mentions": ent["mentions"],
+                "eligible_models": eligible_count,
+                "models": ent["models"],
+                "identity_verified": False,
+                "water_rule_type": "unverified",
+                "has_numeric_cutoff": False,
+                "protocol_id": None,
+                "rule_spec": None,
+                "official_url": "",
+                "official_quote": "이 센터의 공식 물 마감 시각은 아직 1차 원문 검증 전입니다. 확정 시각을 추정하지 않으니 예약 안내문을 직접 확인해 주세요.",
+                "period_summary": "물 마감 시각 확인 필요 (예약 안내문 직접 확인)",
+                "exam_scope": "공식 안내문 미확인",
+                "med_notice": unified_med_notice,
+                "timing": None,
+                "genrank_url": genrank_entity_url(eslug),
+                "local_url": f"/e/{urllib.parse.quote(region_slug, safe='-_')}/{urllib.parse.quote(eslug, safe='-_')}",
+                "naver_map_url": naver_map_url,
+                "official_search_url": official_search_url,
+            }
+        centers.append(c_obj)
+
+    earliest_c: dict[str, Any] | None = None
+    latest_c: dict[str, Any] | None = None
+    cutoff_spread_hours = 0.0
+    if len(exact_timed_centers) >= 2:
+        earliest_c = min(exact_timed_centers, key=lambda c: c["timing"]["water_axis_min"])
+        latest_c = max(exact_timed_centers, key=lambda c: c["timing"]["water_axis_min"])
+        cutoff_spread_hours = round(
+            (latest_c["timing"]["water_axis_min"] - earliest_c["timing"]["water_axis_min"]) / 60.0, 1
+        )
+    elif len(exact_timed_centers) == 1:
+        earliest_c = exact_timed_centers[0]
+        latest_c = exact_timed_centers[0]
+
+    default_center = exact_timed_centers[0] if exact_timed_centers else (centers[0] if centers else None)
+    now = now_kst or dt.datetime.now(KST)
+    eff_date, eff_explicit = (exam_date, exam_date_explicit) if exam_date is not None else parse_exam_date_iso(None, now_kst=now)
+
+    return {
+        "region_slug": region_slug,
+        "region_name_ko": region_name_ko,
+        "question_slug": q_slug,
+        "question_text": q_text,
+        "week_start": week_start,
+        "iso_week": week_start_to_iso_label(week_start),
+        "measured_at": measured_at,
+        "classification_version": CLASSIFICATION_VERSION,
+        "safety_notice": safety_notice,
+        "unified_med_notice": unified_med_notice,
+        "now_kst_iso": now.isoformat(timespec="minutes"),
+        "exam_date_iso": eff_date.isoformat(),
+        "exam_date_explicit": eff_explicit,
+        "exam_time_hhmm": f"{exam_hour:02d}:{exam_minute:02d}",
+        "exam_time_ko": format_korean_clock(exam_hour, exam_minute),
+        "exam_hour": exam_hour,
+        "exam_minute": exam_minute,
+        "stats": {
+            "total_responses": len(raw_responses),
+            "eligible_responses": eligible_count,
+            "excluded_responses": excluded_count,
+            "water_specific_count": water_specific_count,
+            "fasting_specific_count": fasting_specific_count,
+            "generic_count": generic_count,
+            "none_count": none_count,
+            "medication_count": medication_count,
+            "exact_timed_center_count": len(exact_timed_centers),
+            "identity_verified_count": sum(1 for c in centers if c["identity_verified"]),
+            "total_center_count": len(centers),
+            "cutoff_spread_hours": cutoff_spread_hours,
+        },
+        "divergence_discovery": {
+            "has_spread": cutoff_spread_hours > 0.0,
+            "spread_hours": cutoff_spread_hours,
+            "earliest_center": earliest_c,
+            "latest_center": latest_c,
+        },
+        "default_center": default_center,
+        "centers": centers,
+        "response_audit_rows": response_audit_rows,
+        "genrank_question_url": genrank_regional_question_url(region_slug),
+        "genrank_category_url": genrank_regional_category_url(region_slug),
+    }
+
+
+def _ics_escape_text(val: str) -> str:
+    return (
+        val.replace("\\", "\\\\")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\n", "\\n")
+    )
+
+
+def _fold_ics_line_utf8(line: str, limit_octets: int = 75) -> str:
+    """Fold a single iCalendar content line at <= 75 UTF-8 octets per RFC 5545 Section 3.1."""
+    raw = line.encode("utf-8")
+    if len(raw) <= limit_octets:
+        return line
+    chunks: list[str] = []
+    buf = ""
+    max_b = limit_octets
+    for ch in line:
+        cand = buf + ch
+        if len(cand.encode("utf-8")) > max_b:
+            if buf:
+                chunks.append(buf)
+            buf = ch
+            max_b = limit_octets - 1  # account for leading space on continuation lines
+        else:
+            buf = cand
+    if buf:
+        chunks.append(buf)
+    return "\r\n ".join(chunks)
+
+
+def build_last_sip_ics(
+    *,
+    center_name: str,
+    region_name_ko: str,
+    exam_date: dt.date,
+    exam_hour: int,
+    exam_minute: int,
+    dinner_axis_min: int | None,
+    water_axis_min: int | None,
+    official_url: str,
+    genrank_url: str,
+    week_start: str,
+) -> str:
+    """Generate RFC 5545 compliant .ics with UTC 'Z' times, UTF-8 line folding, and merged cutoffs."""
+    prev_day = exam_date - dt.timedelta(days=1)
+    now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    def _axis_min_to_utc(ax_min: int) -> dt.datetime:
+        day_base = exam_date if ax_min >= 1440 else prev_day
+        rem = ax_min % 1440
+        local_dt = dt.datetime(day_base.year, day_base.month, day_base.day, rem // 60, rem % 60, 0, tzinfo=KST)
+        return local_dt.astimezone(dt.timezone.utc)
+
+    wk_note = week_start or "측정 주 미확인"
+    events: list[tuple[str, dt.datetime, str]] = []
+
+    if dinner_axis_min is not None and water_axis_min is not None and dinner_axis_min == water_axis_min:
+        events.append(
+            (
+                f"[마지막 한 모금] 저녁 식사·물 마감 — {center_name}",
+                _axis_min_to_utc(water_axis_min),
+                f"공식 안내문 기준 저녁 식사 및 물 마감 시각입니다. 예약 병원의 안내문이 우선하며 약 복용은 임의로 변경하지 마세요.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+            )
+        )
+    else:
+        if dinner_axis_min is not None:
+            events.append(
+                (
+                    f"[마지막 한 모금] 저녁 식사 마감 — {center_name}",
+                    _axis_min_to_utc(dinner_axis_min),
+                    f"공식 안내문 기준 저녁 식사 마감 시각입니다. 예약 병원의 안내문이 우선합니다.\n공식 안내문: {official_url}\n출처: GenRank.com (측정 주: {wk_note})",
+                )
+            )
+        if water_axis_min is not None:
+            events.append(
+                (
+                    f"[마지막 한 모금] 물 섭취 마감 — {center_name}",
+                    _axis_min_to_utc(water_axis_min),
+                    f"공식 안내문 기준 물·껌·담배 금식 시작 시각입니다. 약 복용은 임의로 변경하지 말고 예약 병원에 확인하세요.\n공식 안내문: {official_url}\nGenRank 원본: {genrank_url}",
+                )
+            )
+
+    exam_utc = dt.datetime(exam_date.year, exam_date.month, exam_date.day, exam_hour, exam_minute, 0, tzinfo=KST).astimezone(dt.timezone.utc)
+    events.append(
+        (
+            f"[건강검진 예약] {center_name} ({region_name_ko})",
+            exam_utc,
+            f"신분증·문진표·안경(렌즈 대신) 확인 · 수면내시경 시 자가운전 금지.\n예약 병원의 안내문이 우선합니다.\n출처: GenRank.com (측정 주: {wk_note})",
+        )
+    )
+
+    raw_lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//LastSip//GenRank Health Checkup Prep//KO",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+    ]
+    for idx, (summary, start_utc, desc) in enumerate(events, start=1):
+        end_utc = start_utc + dt.timedelta(minutes=15)
+        uid = hashlib.sha256(f"{center_name}:{start_utc.isoformat()}:{idx}".encode("utf-8")).hexdigest()[:16] + "@last-sip"
+        raw_lines.extend(
+            [
+                "BEGIN:VEVENT",
+                f"UID:{uid}",
+                f"DTSTAMP:{now_utc}",
+                f"DTSTART:{start_utc.strftime('%Y%m%dT%H%M%SZ')}",
+                f"DTEND:{end_utc.strftime('%Y%m%dT%H%M%SZ')}",
+                f"SUMMARY:{_ics_escape_text(summary)}",
+                f"DESCRIPTION:{_ics_escape_text(desc)}",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                f"DESCRIPTION:{_ics_escape_text(summary)}",
+                "TRIGGER:-PT15M",
+                "END:VALARM",
+                "END:VEVENT",
+            ]
+        )
+    raw_lines.append("END:VCALENDAR")
+    return "\r\n".join(_fold_ics_line_utf8(ln) for ln in raw_lines) + "\r\n"

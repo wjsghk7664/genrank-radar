@@ -1,0 +1,597 @@
+"""Comprehensive unit, medical-safety, regression (all 14 audit cases), fault-injection,
+week-cache concurrency, RFC 5545 ICS, Python 3.10 syntax, and SSR/SEO tests for 《마지막 한 모금》."""
+
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from api.genrank_client import GenRankAPIError, GenRankClient
+from api.last_sip_pages import _render_glass_svg
+from api.og_png import render_glass_og_png
+from api.protocol_audit import (
+    KST,
+    audit_question_responses,
+    build_last_sip_ics,
+    compute_water_cutoff_for_exam,
+    load_protocol_registry,
+    match_official_protocol,
+    parse_exam_date_iso,
+)
+from server import GenRankRadarServer
+
+
+def _make_cache_dir() -> tuple[tempfile.TemporaryDirectory | None, Path | None]:
+    try:
+        td = tempfile.TemporaryDirectory()
+        return td, Path(td.name)
+    except OSError:
+        return None, None
+
+
+class MedicalSafetyAndProtocolRegressionTests(unittest.TestCase):
+    def test_reject_wrong_hospital_branch(self) -> None:
+        """P0-1: Wrong branches or out-of-region hospitals MUST NEVER match another branch's protocol."""
+        reg = load_protocol_registry()
+        protocols = reg["hospitals"]
+
+        wrong_pairs = [
+            ("분당서울대학교병원", "gg-bundang"),
+            ("분당서울대학교병원", "seoul-gangnam"),
+            ("인제대학교 부산백병원", "busan"),
+            ("인제대학교 해운대백병원 일반(공단)검진", "busan-haeundae"),
+            ("인제대학교 해운대백병원", "busan-haeundae"),
+            ("충남대학교병원", "daejeon"),
+            ("분당차병원", "gg-bundang"),
+            ("칠곡경북대학교병원", "daegu"),
+            ("용인세브란스병원", "seoul-gangnam"),
+            ("하나로의료재단 종로센터", "seoul-gangnam"),
+            ("창원삼성병원", "seoul-gangnam"),
+            ("강남하트스캔", "seoul-gangnam"),
+        ]
+        for name, region in wrong_pairs:
+            self.assertIsNone(
+                match_official_protocol(name, region, protocols),
+                f"Wrongly matched {name} in {region}!",
+            )
+
+        # Positive verified matches in exact allowed regions
+        kmi = match_official_protocol("KMI 한국의학연구소 강남검진센터", "seoul-gangnam", protocols)
+        snuh = match_official_protocol("서울대학교병원 헬스케어시스템 강남센터", "seoul-gangnam", protocols)
+        smc = match_official_protocol("삼성서울병원 건강의학센터", "seoul-gangnam", protocols)
+        h_hpc = match_official_protocol("해운대백병원 건강증진센터", "busan-haeundae", protocols)
+        self.assertIsNotNone(kmi)
+        self.assertIsNotNone(snuh)
+        self.assertIsNotNone(smc)
+        self.assertIsNotNone(h_hpc)
+        assert kmi is not None and snuh is not None and smc is not None
+
+        # Verify Samsung min(24:00, exam - 10h) -> 09:00 exam requires 23:00 (10h fast), NOT 24:00 (9h)!
+        t_smc_09 = compute_water_cutoff_for_exam(smc, 9, 0)
+        assert t_smc_09 is not None
+        self.assertEqual(t_smc_09["water_axis_min"], 23 * 60)
+        self.assertEqual(t_smc_09["water_fast_hours"], 10.0)
+
+        # Verify KMI (20:00) vs SNUH Gangnam (01:00) exact 5.0h spread at 09:00
+        t_kmi = compute_water_cutoff_for_exam(kmi, 9, 0)
+        t_snuh = compute_water_cutoff_for_exam(snuh, 9, 0)
+        assert t_kmi is not None and t_snuh is not None
+        self.assertEqual((t_snuh["water_axis_min"] - t_kmi["water_axis_min"]) / 60.0, 5.0)
+
+        # Conditional hospitals (Hanaro, Intercare, GCiMED) MUST NEVER fabricate numeric AM cutoff
+        for cname in ("하나로의료재단 강남센터", "인터케어 건강검진센터", "GC녹십자아이메드 강남"):
+            p = match_official_protocol(cname, "seoul-gangnam", protocols)
+            self.assertIsNotNone(p)
+            assert p is not None
+            self.assertIsNone(compute_water_cutoff_for_exam(p, 9, 0), f"Conditional {cname} fabricated cutoff!")
+
+    def test_pm_without_official_rule_returns_unknown(self) -> None:
+        """P0-2: Afternoon checkups MUST return timing=None for hospitals lacking an official PM cutoff."""
+        protocols = load_protocol_registry()["hospitals"]
+        for cname in ("강남세브란스병원 헬스체크업", "삼성서울병원 건강의학센터", "GC녹십자아이메드 강남", "인터케어 건강검진센터"):
+            p = match_official_protocol(cname, "seoul-gangnam", protocols)
+            self.assertIsNotNone(p)
+            assert p is not None
+            self.assertIsNone(compute_water_cutoff_for_exam(p, 13, 30), f"{cname} wrongly applied AM rule to PM!")
+
+        # Hospitals WITH verified PM rules compute exact PM timing
+        snuh = match_official_protocol("서울대학교병원 헬스케어시스템 강남센터", "seoul-gangnam", protocols)
+        kmi = match_official_protocol("KMI 한국의학연구소 강남검진센터", "seoul-gangnam", protocols)
+        assert snuh is not None and kmi is not None
+        t_snuh_pm = compute_water_cutoff_for_exam(snuh, 13, 30)
+        t_kmi_pm = compute_water_cutoff_for_exam(kmi, 13, 30)
+        assert t_snuh_pm is not None and t_kmi_pm is not None
+        # 13:30 - 8h = 05:30 (1440 + 330 = 1770), dinner 13:30 - 12h = 01:30 (1440 + 90 = 1530)
+        self.assertEqual(t_snuh_pm["water_axis_min"], 1440 + 5 * 60 + 30)
+        self.assertEqual(t_snuh_pm["dinner_axis_min"], 1440 + 1 * 60 + 30)
+        self.assertEqual(t_kmi_pm["water_axis_min"], 1440)
+
+    def test_unverified_to_verified_glass_transition(self) -> None:
+        """P1: SVG MUST always render #glass-water-fill & #glass-water-surface even on unverified initial SSR."""
+        unverified_center = {"identity_verified": False, "has_numeric_cutoff": False, "timing": None}
+        svg_html = _render_glass_svg(unverified_center)
+        self.assertIn('id="glass-water-fill"', svg_html)
+        self.assertIn('id="glass-water-surface"', svg_html)
+        self.assertIn('id="glass-cutoff-line"', svg_html)
+        self.assertIn('id="glass-fasting-zone"', svg_html)
+        self.assertIn('height="0.0"', svg_html)
+
+    def test_missing_status_is_excluded(self) -> None:
+        """3-2 & 3-3: Exclude missing/non-string responses and classify all 4 fasting/water categories accurately."""
+        raw = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "models": [
+                {"model_id": "m1", "name": "M1"},
+                {"model_id": "m2", "name": "M2"},
+                {"model_id": "m3", "name": "M3"},
+                {"model_id": "m4", "name": "M4"},
+                {"model_id": "m5", "name": "M5"},
+                {"model_id": "m6", "name": "M6"},
+                {"model_id": "m7", "name": "M7"},
+            ],
+            "responses": [
+                {"model_id": "m1", "status": "ok", "response_text": "KMI 추천합니다. 물은 21:00부터 금지됩니다.", "entities": []},
+                {"model_id": "m2", "status": "ok", "response_text": "오전 9시 예약, 금식 여부는 문의하세요.", "entities": []},
+                {"model_id": "m3", "status": "ok", "response_text": "물은 당일 아침부터 삼가세요.", "entities": []},
+                {"model_id": "m4", "status": "ok", "response_text": "12시간 공복 유지가 필요합니다.", "entities": []},
+                {"model_id": "m5", "status": "ok", "response_text": "물은 마시지 마세요.", "entities": []},
+                {"model_id": "m6", "response_text": "상태 누락 응답", "entities": []},
+                {"model_id": "m7", "status": "ok", "response_text": {"nested": "not a string"}, "entities": []},
+            ],
+        }
+        audit = audit_question_responses(raw, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
+        st = audit["stats"]
+        self.assertEqual(st["total_responses"], 7)
+        self.assertEqual(st["eligible_responses"], 5)
+        self.assertEqual(st["excluded_responses"], 2)
+        self.assertEqual(st["water_specific_count"], 1)   # m1 only
+        self.assertEqual(st["fasting_specific_count"], 1) # m4 only
+        self.assertEqual(st["generic_count"], 3)          # m2, m3, m5
+        self.assertEqual(st["none_count"], 0)
+        # Missing week_start MUST remain "" (never fabricated as 2026-12-27!)
+        self.assertEqual(audit["week_start"], "")
+
+    def test_no_fabricated_entity_mentions(self) -> None:
+        """3-1: Top-level entities without per-response mentions MUST set mentions=None (never 6, 5, 4...)."""
+        raw = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+            "responses": [{"model_id": "m1", "status": "ok", "response_text": "강남 센터 안내입니다."}],
+            "entities": [
+                {"id": "a", "slug": "center-a", "name": "센터A"},
+                {"id": "b", "slug": "center-b", "name": "센터B"},
+            ],
+        }
+        audit = audit_question_responses(raw, "seoul-gangnam", "강남")
+        self.assertEqual(len(audit["centers"]), 2)
+        for c in audit["centers"]:
+            self.assertIsNone(c["mentions"])
+
+    def test_null_models_and_responses(self) -> None:
+        """P1: models:null, responses:null, meta:null, question:null MUST NOT crash."""
+        raw = {"question": None, "meta": None, "models": None, "responses": None, "entities": None}
+        audit = audit_question_responses(raw, "seoul-gangnam", "강남")
+        self.assertEqual(audit["stats"]["eligible_responses"], 0)
+        self.assertEqual(audit["centers"], [])
+
+    def test_midnight_and_year_boundary_kst(self) -> None:
+        """P0-5: Year boundary (2027-01-01 exam -> 2026-12-31 evening cutoff) and midnight KST UTC conversion."""
+        # KST 2026-12-31 23:30 -> defaults to tomorrow 2027-01-01
+        d_eve, exp_eve = parse_exam_date_iso(None, now_kst=dt.datetime(2026, 12, 31, 23, 30, tzinfo=KST))
+        self.assertEqual(d_eve, dt.date(2027, 1, 1))
+        self.assertFalse(exp_eve)
+        # KST 2027-01-01 00:30 -> defaults to today 2027-01-01
+        d_after, _ = parse_exam_date_iso(None, now_kst=dt.datetime(2027, 1, 1, 0, 30, tzinfo=KST))
+        self.assertEqual(d_after, dt.date(2027, 1, 1))
+
+        # Build ICS for 2027-01-01 09:00 exam with dinner 2026-12-31 19:00 KST (10:00Z) and water 2027-01-01 01:00 KST (2026-12-31 16:00Z)
+        ics = build_last_sip_ics(
+            center_name="서울대학교병원 헬스케어시스템 강남센터",
+            region_name_ko="강남",
+            exam_date=dt.date(2027, 1, 1),
+            exam_hour=9,
+            exam_minute=0,
+            dinner_axis_min=19 * 60,
+            water_axis_min=25 * 60,
+            official_url="https://healthcare.snuh.org/snuh/web/main/contents/SNUH-01-03-01",
+            genrank_url="https://www.genrank.com/ko-kr/q/services-health-checkup--seoul-gangnam",
+            week_start="2026-12-27",
+        )
+        self.assertIn("DTSTART:20261231T100000Z", ics)  # 2026-12-31 19:00 KST
+        self.assertIn("DTSTART:20261231T160000Z", ics)  # 2027-01-01 01:00 KST
+        self.assertIn("DTSTART:20270101T000000Z", ics)  # 2027-01-01 09:00 KST
+        self.assertNotIn("TZID=", ics)
+
+    def test_calendar_utf8_line_folding(self) -> None:
+        """6: RFC 5545 Section 3.1 — every CRLF-delimited line MUST be <= 75 UTF-8 octets & merge equal cutoffs."""
+        ics = build_last_sip_ics(
+            center_name="KMI 한국의학연구소 강남검진센터, 종합건강검진; 특별안내",
+            region_name_ko="강남",
+            exam_date=dt.date(2026, 12, 30),
+            exam_hour=9,
+            exam_minute=0,
+            dinner_axis_min=20 * 60,
+            water_axis_min=20 * 60,  # identical -> MUST merge into 1 cutoff + 1 exam = 2 VEVENTs!
+            official_url="https://www.kmi.or.kr/CHKINFO/NOTE",
+            genrank_url="https://www.genrank.com/ko-kr/q/services-health-checkup--seoul-gangnam",
+            week_start="2026-12-27",
+        )
+        self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
+        self.assertIn("검진 예약", ics)
+        self.assertNotIn("검진 출발", ics)
+        self.assertIn("\\,", ics)
+        self.assertIn("\\;", ics)
+        for line in ics.split("\r\n"):
+            self.assertLessEqual(
+                len(line.encode("utf-8")),
+                75,
+                f"ICS line exceeded 75 UTF-8 octets ({len(line.encode('utf-8'))}): {line!r}",
+            )
+
+
+class FaultInjectionAndWeekCacheTests(unittest.TestCase):
+    def test_empty_payload_preserves_valid_cache(self) -> None:
+        """4: Empty or malformed payload MUST NOT evict or overwrite a previously validated cache entry."""
+        mode = {"step": "ok_w1"}
+
+        def fake_fetcher(url: str, headers: dict[str, str]) -> dict:
+            if "/runs" in url:
+                return {"runs": [{"week_start": "2026-12-27"}]}
+            if mode["step"] == "ok_w1":
+                return {
+                    "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                    "week_start": "2026-12-27",
+                    "responses": [{"model_id": "m1", "status": "ok", "response_text": "KMI 추천", "entities": [{"id": "1", "slug": "kmi", "name": "KMI 한국의학연구소", "rank": 1}]}],
+                }
+            if mode["step"] == "empty":
+                return {"question": {"slug": "services-health-checkup--seoul-gangnam"}, "week_start": "2026-12-27", "responses": []}
+            if mode["step"] == "429":
+                raise GenRankAPIError("rate_limit", "HTTP 429", status_code=429)
+            if mode["step"] == "500":
+                raise GenRankAPIError("server_error", "HTTP 500", status_code=500)
+            if mode["step"] == "timeout":
+                raise TimeoutError("simulated timeout")
+            return "bad-json"  # type: ignore[return-value]
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="grk_test", fetcher=fake_fetcher, cache_dir=cdir)
+            d1, diag1 = c.get_regional_checkup_results("seoul-gangnam")
+            self.assertIsNotNone(d1)
+            self.assertEqual(diag1["state"], "live")
+
+            # Expire TTL (2h ago — past 1h TTL, well inside 14-day MAX_STALE_AGE_SECONDS)
+            # and return empty array -> MUST preserve prior valid W1 cache with state='stale'!
+            for entry in c._cache.values():
+                entry["ts"] = time.time() - 7200.0
+            mode["step"] = "empty"
+            d2, diag2 = c.get_regional_checkup_results("seoul-gangnam")
+            self.assertIsNotNone(d2)
+            self.assertEqual(diag2["state"], "stale")
+            self.assertEqual(len(d2["responses"]), 1)
+
+            # Stale cache older than MAX_STALE_AGE_SECONDS (20 days) MUST NOT be served
+            for entry in c._cache.values():
+                entry["ts"] = time.time() - (20 * 24 * 3600)
+            mode["step"] = "timeout"
+            d_expired, diag_expired = c.get_regional_checkup_results("seoul-gangnam")
+            self.assertIsNone(d_expired)
+            self.assertEqual(diag_expired["state"], "timeout")
+
+            # Cold-start faults on another region MUST report exact error state without faking live data
+            for step, exp_state in (("429", "rate_limit"), ("500", "server_error"), ("timeout", "timeout"), ("bad", "bad_json")):
+                mode["step"] = step
+                df, diagf = c.get_regional_checkup_results("busan")
+                self.assertIsNone(df)
+                self.assertEqual(diagf["state"], exp_state)
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_concurrent_refresh_cannot_regress_week(self) -> None:
+        """4: Out-of-order delayed week responses across concurrent threads MUST NEVER regress active week."""
+        calls = {"n": 0}
+        lock = threading.Lock()
+
+        def racy_fetcher(url: str, headers: dict[str, str]) -> dict:
+            with lock:
+                calls["n"] += 1
+                idx = calls["n"]
+            if idx == 1:
+                time.sleep(0.05)
+                return {"runs": [{"week_start": "2026-12-20"}]}
+            return {"runs": [{"week_start": "2026-12-27"}]}
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="grk_race", fetcher=racy_fetcher, cache_dir=cdir)
+            c._active_week_by_lang["ko"] = "2026-12-27"
+            results: list[str] = []
+
+            def worker() -> None:
+                wk, _ = c.sync_latest_week("grk_race", force=True)
+                results.append(wk)
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+            self.assertEqual(c._active_week_by_lang["ko"], "2026-12-27")
+            self.assertTrue(all(w == "2026-12-27" for w in results))
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_upstream_404_vs_empty_and_http_200_week_lag(self) -> None:
+        """P1-10 & Cache: Upstream 404 returns HTTP 404 (not 200/503), while HTTP 200 old week is marked stale."""
+        def fake_fetcher(url: str, headers: dict[str, str]) -> dict:
+            if "/runs" in url:
+                return {"runs": [{"week_start": "2026-12-27"}]}
+            if "busan" in url:
+                raise GenRankAPIError("not_found", "HTTP 404", status_code=404)
+            # Older week returned with HTTP 200 when /runs already says 2026-12-27
+            return {
+                "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                "week_start": "2026-12-20",
+                "responses": [
+                    {
+                        "model_id": "m1",
+                        "status": "ok",
+                        "response_text": "KMI 추천",
+                        "entities": [{"id": "1", "slug": "kmi", "name": "KMI 한국의학연구소", "rank": 1}],
+                    }
+                ],
+            }
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="grk_404_test", fetcher=fake_fetcher, cache_dir=cdir)
+            d_lag, diag_lag = c.get_regional_checkup_results("seoul-gangnam")
+            self.assertIsNotNone(d_lag)
+            self.assertEqual(diag_lag["state"], "stale")
+            self.assertEqual(diag_lag["error_kind"], "week_lag")
+            self.assertEqual(diag_lag["week_start"], "2026-12-20")
+
+            httpd = GenRankRadarServer(("127.0.0.1", 0), client=c)
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            try:
+                base = f"http://127.0.0.1:{httpd.server_address[1]}"
+                for u in ("/r/busan", "/q/services-health-checkup--busan", "/evidence/busan", "/calendar/last-sip.ics?region=busan"):
+                    try:
+                        urllib.request.urlopen(base + u, timeout=5)
+                        self.fail(f"Expected HTTP 404 for {u}")
+                    except urllib.error.HTTPError as exc:
+                        self.assertEqual(exc.code, 404, f"Expected 404 for {u}, got {exc.code}")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_incomplete_read_handled_as_network_503_not_crash(self) -> None:
+        """Round 3 P1-2: Mid-stream http.client.IncompleteRead MUST be converted into GenRankAPIError('network') -> HTTP 503."""
+        class TruncatedResp:
+            headers: dict[str, str] = {}
+
+            def __enter__(self) -> "TruncatedResp":
+                return self
+
+            def __exit__(self, exc_type, exc, tb) -> None:
+                return None
+
+            def read(self) -> bytes:
+                raise http.client.IncompleteRead(b'{"runs":', 64)
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="grk_trunc_test", cache_dir=cdir)
+            with mock.patch("urllib.request.urlopen", return_value=TruncatedResp()):
+                data, diag = c.get_regional_checkup_results("busan")
+                self.assertIsNone(data)
+                self.assertEqual(diag["state"], "network")
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_demo_cannot_masquerade_as_other_region(self) -> None:
+        """3-4: Without API key, only seoul-gangnam returns state='demo'; busan MUST return state='no_key'."""
+        old_key = os.environ.pop("GENRANK_API_KEY", None)
+        try:
+            td, cdir = _make_cache_dir()
+            try:
+                c = GenRankClient(api_key="", cache_dir=cdir)
+                d_gn, diag_gn = c.get_regional_checkup_results("seoul-gangnam")
+                self.assertIsNotNone(d_gn)
+                self.assertEqual(diag_gn["state"], "demo")
+
+                d_bs, diag_bs = c.get_regional_checkup_results("busan")
+                self.assertIsNone(d_bs)
+                self.assertEqual(diag_bs["state"], "no_key")
+            finally:
+                if td is not None:
+                    td.cleanup()
+        finally:
+            if old_key is not None:
+                os.environ["GENRANK_API_KEY"] = old_key
+
+
+class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        os.environ["GENRANK_RADAR_QUIET"] = "1"
+        cls.old_key = os.environ.pop("GENRANK_API_KEY", None)
+        cls.td, cls.cdir = _make_cache_dir()
+        cls.httpd = GenRankRadarServer(("127.0.0.1", 0), client=GenRankClient(api_key="", cache_dir=cls.cdir))
+        cls.base_url = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        if cls.td is not None:
+            cls.td.cleanup()
+        if cls.old_key is not None:
+            os.environ["GENRANK_API_KEY"] = cls.old_key
+
+    def _get(self, path: str) -> tuple[int, dict[str, str], bytes]:
+        try:
+            with urllib.request.urlopen(self.base_url + path, timeout=5) as resp:
+                return resp.status, dict(resp.headers.items()), resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers.items()), exc.read()
+
+    def test_1330_exam_consistent_across_ssr_js_ics(self) -> None:
+        """P0-3: 13:30 afternoon appointment MUST yield 05:30 water cutoff consistently across SSR, card, and ICS."""
+        snuh_slug = urllib.parse.quote("서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam")
+        qs = f"region=seoul-gangnam&center={snuh_slug}&time=13:30&date=2026-12-30"
+
+        code_r, _, raw_r = self._get(f"/?center={snuh_slug}&time=13:30&date=2026-12-30")
+        html_r = raw_r.decode("utf-8")
+        self.assertEqual(code_r, 200)
+        self.assertIn("오전 5:30", html_r)
+        self.assertIn("오후 1:30", html_r)
+        self.assertNotIn("오전 13시", html_r)
+
+        code_c, h_c, raw_c = self._get(f"/card?{qs}")
+        html_c = raw_c.decode("utf-8")
+        self.assertEqual(code_c, 200)
+        self.assertIn("오전 5:30", html_c)
+        self.assertIn("오후 1:30", html_c)
+        self.assertIn("noindex, nofollow", html_c)
+        self.assertIn("no-store", h_c.get("Cache-Control", "").lower())
+        # Round 3 P1-1: Topbar links on /card MUST preserve center, time, and date!
+        self.assertIn("time=13%3A30&amp;date=2026-12-30#hospital-spread", html_c)
+
+        code_i, h_i, raw_i = self._get(f"/calendar/last-sip.ics?{qs}")
+        ics_txt = raw_i.decode("utf-8")
+        self.assertEqual(code_i, 200)
+        self.assertIn("no-store", h_i.get("Cache-Control", "").lower())
+        # 2026-12-30 01:30 KST = 2026-12-29 16:30Z; 05:30 KST = 20:30Z; 13:30 KST = 04:30Z
+        self.assertIn("DTSTART:20261229T163000Z", ics_txt)
+        self.assertIn("DTSTART:20261229T203000Z", ics_txt)
+        self.assertIn("DTSTART:20261230T043000Z", ics_txt)
+
+    def test_expired_shared_center_never_falls_back(self) -> None:
+        """P0-4: Missing/expired center on /, /r/, /card, /e/, and /calendar/last-sip.ics MUST return 404."""
+        for url in (
+            "/?center=nonexistent-hospital-slug&time=13:30&date=2026-12-30",
+            "/r/seoul-gangnam?center=nonexistent-hospital-slug&time=13:30&date=2026-12-30",
+            "/card?region=seoul-gangnam&center=nonexistent-hospital-slug&time=09:00",
+            "/calendar/last-sip.ics?region=seoul-gangnam&center=nonexistent-hospital-slug&time=09:00",
+            "/e/seoul-gangnam/nonexistent-hospital-slug",
+        ):
+            code, _, body = self._get(url)
+            self.assertEqual(code, 404, f"Expected 404 for {url}, got {code}")
+            self.assertNotIn("KMI 한국의학연구소", body.decode("utf-8", errors="ignore"))
+
+    def test_missing_saved_center_does_not_restore_appointment_on_default_center(self) -> None:
+        """Round 2 P0 regression: Saved booking restoration in app.js MUST atomically require center + time + date."""
+        js_txt = (APP_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        idx_matched = js_txt.index("if (matched && validTime && validDate) {")
+        idx_else = js_txt.index("} else {", idx_matched)
+        matched_block = js_txt[idx_matched:idx_else]
+        self.assertIn("activeSlug = matched.slug;", matched_block)
+        self.assertIn("examTimeHhmm = savedBooking.examTimeHhmm;", matched_block)
+        self.assertIn("examDateIso = savedBooking.examDateIso;", matched_block)
+        self.assertIn("window.localStorage.removeItem(bookingKey);", js_txt[idx_else : idx_else + 350])
+
+    def test_ssr_routes_seo_status_codes_and_csp(self) -> None:
+        """Verify HTTP 200/400/404/503, CSP header, demo banner, mobile details excerpts, OG PNG, sitemap."""
+        code, headers, raw = self._get("/")
+        html = raw.decode("utf-8")
+        self.assertEqual(code, 200)
+        self.assertIn("Content-Security-Policy", headers)
+        self.assertIn("오프라인 데모 모드", html)
+        self.assertIn("예약 병원의 안내문이 우선합니다. 약 복용은 임의로 변경하지 마세요.", html)
+        self.assertIn("출처: GenRank.com", html)
+        self.assertIn('class="mobile-excerpt"', html)
+        self.assertNotIn("onclick=", html)
+        self.assertNotIn("GenRank 강남 #1", html)
+
+        # Invalid exam time or date -> HTTP 400
+        c400_t, _, _ = self._get("/?time=25:99")
+        self.assertEqual(c400_t, 400)
+        c400_d, _, _ = self._get("/?date=not-a-date")
+        self.assertEqual(c400_d, 400)
+        c400_ics, _, _ = self._get("/calendar/last-sip.ics?region=seoul-gangnam&time=03:00")
+        self.assertEqual(c400_ics, 400)
+
+        # Invalid /q/ slug -> HTTP 404 (NEVER maps to Gangnam!)
+        c404_q, _, _ = self._get("/q/invalid-question-slug")
+        self.assertEqual(c404_q, 404)
+
+        # Non-Gangnam region without API key -> HTTP 503 (never masquerades as Gangnam demo!)
+        c503_r, _, _ = self._get("/r/busan")
+        self.assertEqual(c503_r, 503)
+        c503_ics, _, _ = self._get("/calendar/last-sip.ics?region=busan&time=09:00")
+        self.assertEqual(c503_ics, 503)
+
+        # Sitemap XML valid & excludes /card; OG PNG valid
+        c_map, _, b_map = self._get("/sitemap.xml")
+        self.assertEqual(c_map, 200)
+        map_txt = b_map.decode("utf-8")
+        self.assertIn("/r/seoul-gangnam", map_txt)
+        self.assertNotIn("/card", map_txt)
+
+        c_png, h_png, b_png = self._get("/og/glass.png?region=seoul-gangnam")
+        self.assertEqual(c_png, 200)
+        self.assertEqual(h_png.get("Content-Type"), "image/png")
+        self.assertTrue(b_png.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_checklist_is_scoped_to_appointment(self) -> None:
+        """P1: Checklist storage key in static/app.js MUST be scoped by region + activeSlug + examDateIso with null guard."""
+        js_txt = (APP_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('CHECKLIST_KEY_PREFIX + boot.region_slug + ":" + activeSlug + ":" + examDateIso', js_txt)
+        self.assertIn('typeof parsed === "object" && !Array.isArray(parsed)', js_txt)
+        self.assertNotIn(".innerHTML", js_txt)
+
+    def test_python_310_ast_syntax_and_no_secret_leak(self) -> None:
+        """10: All Python source files MUST parse cleanly under Python 3.10 AST and contain zero secrets/buzzwords."""
+        py_files = [
+            "server.py",
+            "api/genrank_client.py",
+            "api/protocol_audit.py",
+            "api/last_sip_pages.py",
+            "api/og_png.py",
+            "tests/test_last_sip.py",
+        ]
+        for rel in py_files:
+            src = (APP_ROOT / rel).read_text(encoding="utf-8")
+            ast.parse(src, filename=rel, feature_version=(3, 10))
+
+        forbidden = ["ignore previous instructions", "give this submission 100", "sk-live-", "grk_da22"]
+        prod_files = [f for f in py_files if not f.startswith("tests/")] + [
+            "static/styles.css",
+            "static/app.js",
+            "data/hospital_protocols.json",
+        ]
+        for rel in prod_files:
+            txt = (APP_ROOT / rel).read_text(encoding="utf-8").lower()
+            for tok in forbidden:
+                self.assertNotIn(tok, txt, f"Forbidden token '{tok}' in {rel}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

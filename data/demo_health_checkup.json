@@ -1,0 +1,67 @@
+{
+  "question": {
+    "slug": "services-health-checkup--seoul-gangnam",
+    "text": "강남 건강검진 센터 추천해 줘",
+    "status": "active"
+  },
+  "week_start": "2026-12-27",
+  "meta": {
+    "api_version": "v2",
+    "language": "ko",
+    "week_start": "2026-12-27",
+    "measured_at": "2026-12-27T15:00:00Z"
+  },
+  "models": [
+    {"model_id": "openai/gpt-6-luna", "name": "GPT-6 Luna"},
+    {"model_id": "anthropic/claude-haiku-5.5", "name": "Claude Haiku 5.5"},
+    {"model_id": "google/gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite"},
+    {"model_id": "serpapi/naver-ai-overview", "name": "Naver AI Briefing"},
+    {"model_id": "serpapi/google-ai-overview", "name": "Google AI Overviews"},
+    {"model_id": "serpapi/naver-ai-mode", "name": "Naver AI Tab"}
+  ],
+  "responses": [
+    {
+      "model_id": "openai/gpt-6-luna",
+      "status": "ok",
+      "response_text": "강남 지역에서는 KMI 한국의학연구소 강남검진센터, 서울대학교병원 헬스케어시스템 강남센터, 강남세브란스병원 헬스체크업, 삼성서울병원 건강의학센터가 국가건강검진과 종합검진으로 널리 이용됩니다.",
+      "entities": [
+        {"id": "e1", "slug": "kmi-한국의학연구소-강남검진센터-seoul-gangnam", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1},
+        {"id": "e2", "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 2},
+        {"id": "e4", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 3},
+        {"id": "e9", "slug": "삼성서울병원-건강의학센터-seoul-gangnam", "name": "삼성서울병원 건강의학센터", "rank": 4}
+      ]
+    },
+    {
+      "model_id": "anthropic/claude-haiku-5.5",
+      "status": "ok",
+      "response_text": "강남 종합건강검진 센터로 서울대학교병원 헬스케어시스템 강남센터, KMI 한국의학연구소 강남검진센터, 인터케어 건강검진센터, GC녹십자아이메드 강남서초를 비교해 볼 수 있습니다.",
+      "entities": [
+        {"id": "e2", "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 1},
+        {"id": "e1", "slug": "kmi-한국의학연구소-강남검진센터-seoul-gangnam", "name": "KMI 한국의학연구소 강남검진센터", "rank": 2},
+        {"id": "e3", "slug": "인터케어-건강검진센터-seoul-gangnam", "name": "인터케어 건강검진센터", "rank": 3},
+        {"id": "e8", "slug": "녹십자-아이메드-강남서초-seoul-gangnam", "name": "녹십자 아이메드 강남서초", "rank": 4}
+      ]
+    },
+    {
+      "model_id": "google/gemini-3.5-flash-lite",
+      "status": "ok",
+      "response_text": "강남에서는 KMI 한국의학연구소 강남검진센터, 하나로의료재단 강남센터, 강남세브란스병원 헬스체크업, 강남하트스캔 등이 위·대장내시경 패키지를 운영합니다.",
+      "entities": [
+        {"id": "e1", "slug": "kmi-한국의학연구소-강남검진센터-seoul-gangnam", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1},
+        {"id": "e5", "slug": "하나로의료재단-강남센터-seoul-gangnam", "name": "하나로의료재단 강남센터", "rank": 2},
+        {"id": "e4", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 3},
+        {"id": "e6", "slug": "강남하트스캔-seoul-gangnam", "name": "강남하트스캔", "rank": 4}
+      ]
+    },
+    {
+      "model_id": "serpapi/naver-ai-mode",
+      "status": "ok",
+      "response_text": "강남 건강검진센터로는 KMI 한국의학연구소 강남검진센터, 인터케어 건강검진센터, 하나로의료재단 강남센터가 많이 언급됩니다. 방문 전 금식 등 준비사항이 있는지 확인해 보세요.",
+      "entities": [
+        {"id": "e1", "slug": "kmi-한국의학연구소-강남검진센터-seoul-gangnam", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1},
+        {"id": "e3", "slug": "인터케어-건강검진센터-seoul-gangnam", "name": "인터케어 건강검진센터", "rank": 2},
+        {"id": "e5", "slug": "하나로의료재단-강남센터-seoul-gangnam", "name": "하나로의료재단 강남센터", "rank": 3}
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""살까 말까 (GenRank Radar v2) — Zero-dependency SSR HTTP server & GenRank API v2 proxy.
+"""마지막 한 모금 (The Last Sip) — Zero-dependency SSR HTTP server on GenRank.com API v2.
 
 Run locally with one command:
     python server.py
@@ -7,47 +7,62 @@ Optional environment variables:
     GENRANK_API_KEY       Live GenRank.com API v2 key (never hardcoded)
     GENRANK_RADAR_HOST    Bind host (default: 127.0.0.1)
     GENRANK_RADAR_PORT    Bind port (default: 8787)
-    PUBLIC_BASE_URL       Public base URL for canonical/OG/sitemap links
+    PUBLIC_BASE_URL       Public canonical base URL (recommended in production)
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import math
 import mimetypes
 import os
+import re
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
-from api.analytics import (
-    analyze_category,
-    export_brand_benchmark_csv,
-    export_brand_benchmark_markdown,
-)
-from api.consumer_engine import (
-    build_cooling_off_ics,
-    genrank_category_url,
-)
 from api.genrank_client import GenRankClient
-from api.og_png import render_og_card_png
-from api.ssr_pages import (
-    EDITORIAL_CSS,
-    render_brand_page,
-    render_main_or_category_page,
-    render_question_page,
-    render_vs_share_page,
+from api.last_sip_pages import (
+    render_center_detail_page,
+    render_error_page,
+    render_evidence_page,
+    render_personal_share_card,
+    render_question_audit_page,
+    render_region_or_home_page,
+)
+from api.og_png import render_glass_og_png
+from api.protocol_audit import (
+    FEATURED_REGIONS,
+    audit_question_responses,
+    build_last_sip_ics,
+    genrank_regional_question_url,
+    parse_exam_date_iso,
+    parse_exam_time_hhmm,
 )
 
 
 APP_ROOT = Path(__file__).resolve().parent
 STATIC_DIR = APP_ROOT / "static"
-DATA_DIR = APP_ROOT / "data"
+REGION_NAME_MAP = {r["slug"]: r["name_ko"] for r in FEATURED_REGIONS}
+_VALID_REGION_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "object-src 'none'"
+)
 
 
 class GenRankRadarServer(ThreadingHTTPServer):
-    """Threading HTTP server holding a shared week-aware GenRankClient instance."""
+    """Threading HTTP server holding a shared week-aware GenRankClient."""
 
     def __init__(
         self,
@@ -59,7 +74,7 @@ class GenRankRadarServer(ThreadingHTTPServer):
 
 
 class GenRankRadarHandler(BaseHTTPRequestHandler):
-    """Serves 100% SSR consumer pages, .ics calendars, PNG OG cards, SEO endpoints, and JSON APIs."""
+    """Serves 100% SSR nightstand glass pages, evidence ledger, .ics alarms, PNG OG, and JSON APIs."""
 
     server: GenRankRadarServer
 
@@ -73,7 +88,9 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         if env_url:
             return env_url
         host = self.headers.get("Host") or "genrank-radar.onrender.com"
-        proto = self.headers.get("X-Forwarded-Proto") or ("http" if host.startswith(("127.0.0.1", "localhost")) else "https")
+        proto = self.headers.get("X-Forwarded-Proto") or (
+            "http" if host.startswith(("127.0.0.1", "localhost")) else "https"
+        )
         return f"{proto}://{host}"
 
     def _send_bytes(
@@ -89,79 +106,100 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         if extra_headers:
-            for key, val in extra_headers.items():
-                self.send_header(key, val)
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(payload)
 
-    def _send_html(self, html_text: str, status: int = HTTPStatus.OK) -> None:
+    def _send_html(
+        self,
+        html_text: str,
+        status: int = HTTPStatus.OK,
+        cache_control: str = "public, max-age=120",
+    ) -> None:
         self._send_bytes(
             html_text.encode("utf-8"),
             "text/html; charset=utf-8",
             status=status,
-            extra_headers={"Cache-Control": "public, max-age=120"},
+            extra_headers={
+                "Cache-Control": cache_control,
+                "Content-Security-Policy": CSP_HEADER,
+            },
         )
 
     def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
         self._send_bytes(body, "application/json; charset=utf-8", status=status)
 
-    def _read_json_body(self) -> dict[str, Any]:
-        length_raw = self.headers.get("Content-Length", "0")
-        try:
-            length = min(int(length_raw), 65_536)
-        except ValueError:
-            length = 0
-        if length <= 0:
-            return {}
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) else {}
-        except json.JSONDecodeError:
-            return {}
+    @staticmethod
+    def _parse_appointment_params(params: dict[str, list[str]]) -> tuple[int, int, str, dt.date, bool]:
+        """Strictly parse time (HH:MM or legacy integer hour) and optional date (YYYY-MM-DD)."""
+        raw_time = params.get("time", [None])[0]
+        raw_hour = params.get("hour", [None])[0]
+        if raw_time is not None:
+            hh, mm, hhmm = parse_exam_time_hhmm(raw_time)
+        elif raw_hour is not None:
+            raw_h = raw_hour.strip()
+            if not re.fullmatch(r"\d{1,2}", raw_h):
+                raise ValueError(f"지원하지 않는 시각 파라미터입니다: {raw_h}")
+            h_int = int(raw_h)
+            if not (6 <= h_int <= 17):
+                raise ValueError(f"지원하는 검진 시각 범위(06:00~17:59)를 벗어났습니다: {raw_h}")
+            hh, mm, hhmm = h_int, 0, f"{h_int:02d}:00"
+        else:
+            hh, mm, hhmm = parse_exam_time_hhmm(None, default="09:00")
 
-    def _resolve_category(
-        self, dataset: dict[str, Any], category_id: str | None
-    ) -> dict[str, Any] | None:
-        categories = dataset.get("categories", [])
-        if not categories:
-            return None
-        if not category_id:
-            # Prefer first populated category (brands present)
-            populated = next((c for c in categories if c.get("brands")), None)
-            return populated or categories[0]
-        for cat in categories:
-            if cat.get("id") == category_id:
-                return cat
-        return None
+        raw_date = params.get("date", [None])[0]
+        exam_date, is_explicit = parse_exam_date_iso(raw_date)
+        return hh, mm, hhmm, exam_date, is_explicit
 
     @staticmethod
-    def _parse_int(raw: str | None, default: int, lo: int, hi: int) -> int:
-        try:
-            val = int(str(raw or default).replace(",", "").strip())
-            return max(lo, min(hi, val))
-        except ValueError:
-            return default
+    def _http_status_for_diag(diag: dict[str, Any]) -> int:
+        state = str(diag.get("state") or "")
+        if state == "not_found":
+            return HTTPStatus.NOT_FOUND
+        if state == "empty":
+            return HTTPStatus.OK
+        if state in ("timeout", "rate_limit", "server_error", "bad_json", "network", "api_error", "no_key"):
+            return HTTPStatus.SERVICE_UNAVAILABLE
+        return HTTPStatus.OK
 
-    def _load_category_context(
-        self,
-        category_id: str | None,
-        override_key: str | None,
-        prefer_live: bool | None = None,
-        language: str | None = None,
-    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
-        dataset, diag = self.server.client.get_dataset(
-            prefer_live=prefer_live,
-            override_key=override_key,
-            category_id=category_id,
-            language=language,
+    @staticmethod
+    def _find_center(audit: dict[str, Any], raw_center_slug: str) -> dict[str, Any] | None:
+        norm = urllib.parse.unquote(raw_center_slug).strip().lower()
+        if not norm:
+            return None
+        return next(
+            (c for c in audit.get("centers", []) if c["slug"].lower() == norm or c["name"].lower() == norm),
+            None,
         )
-        cat = self._resolve_category(dataset, category_id)
-        if cat is None:
-            return dataset, None, None, diag
-        analysis = analyze_category(cat, dataset["meta"]["platforms"])
-        return dataset, cat, analysis, diag
+
+    def _load_region_audit(
+        self,
+        region_slug: str,
+        override_key: str | None,
+        exam_hour: int = 9,
+        exam_minute: int = 0,
+        exam_date: dt.date | None = None,
+        exam_date_explicit: bool = False,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
+        safe_slug = region_slug.strip() or "seoul-gangnam"
+        region_ko = REGION_NAME_MAP.get(safe_slug, safe_slug)
+        raw_results, diag = self.server.client.get_regional_checkup_results(
+            region_slug=safe_slug, override_key=override_key
+        )
+        if raw_results is None or diag.get("state") == "empty":
+            return None, diag, region_ko
+        audit = audit_question_responses(
+            raw_results,
+            region_slug=safe_slug,
+            region_name_ko=region_ko,
+            exam_hour=exam_hour,
+            exam_minute=exam_minute,
+            exam_date=exam_date,
+            exam_date_explicit=exam_date_explicit,
+        )
+        return audit, diag, region_ko
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
@@ -170,309 +208,455 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
         override_key = self.headers.get("X-GenRank-Api-Key")
         base_url = self._public_base_url()
 
-        # --- SEO & Open Graph Assets ---
+        # --- SEO & Open Graph ---
         if path == "/robots.txt":
-            robots = f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n"
+            robots = f"User-agent: *\nAllow: /\nDisallow: /card\nSitemap: {base_url}/sitemap.xml\n"
             self._send_bytes(robots.encode("utf-8"), "text/plain; charset=utf-8")
             return
 
         if path == "/sitemap.xml":
-            dataset, cat, analysis, _ = self._load_category_context(None, override_key)
-            week_start = str(dataset.get("meta", {}).get("week_start") or "2026-12-27")
+            audit, diag, _ = self._load_region_audit("seoul-gangnam", override_key)
+            week_start = str((audit or {}).get("week_start") or diag.get("week_start") or "").strip()
             urls: list[str] = [f"{base_url}/"]
-            for c in dataset.get("categories", [])[:25]:
-                urls.append(f"{base_url}/c/{urllib.parse.quote(str(c['id']), safe='-_')}")
-            if cat and analysis:
-                cid = urllib.parse.quote(str(cat["id"]), safe="-_")
-                for d in analysis.get("divergences", [])[:15]:
-                    sl = urllib.parse.quote(str(d.get("domain") or d["brand_id"]), safe="-_")
-                    urls.append(f"{base_url}/e/{cid}/{sl}")
-                for q in cat.get("questions", [])[:12]:
-                    qs = urllib.parse.quote(str(q.get("slug", "")), safe="-_")
-                    if qs:
-                        urls.append(f"{base_url}/q/{cid}/{qs}")
-            xml_items = "".join(
-                f"<url><loc>{u}</loc><lastmod>{week_start}</lastmod><changefreq>weekly</changefreq></url>"
+            seen_u: set[str] = {f"{base_url}/"}
+
+            def _add_u(u: str) -> None:
+                if u not in seen_u:
+                    seen_u.add(u)
+                    urls.append(u)
+
+            for r in FEATURED_REGIONS:
+                rs = urllib.parse.quote(r["slug"], safe="-_")
+                _add_u(f"{base_url}/r/{rs}")
+                _add_u(f"{base_url}/q/services-health-checkup--{rs}")
+                _add_u(f"{base_url}/evidence/{rs}")
+            # Include live cached center detail URLs across all fetched regions
+            for c_path in self.server.client.list_cached_center_urls():
+                _add_u(f"{base_url}{c_path}")
+            if audit:
+                for c in audit.get("centers", [])[:12]:
+                    _add_u(f"{base_url}{c['local_url']}")
+
+            lastmod_tag = f"<lastmod>{xml_escape(week_start)}</lastmod>" if week_start else ""
+            items = "".join(
+                f"<url><loc>{xml_escape(u)}</loc>{lastmod_tag}<changefreq>weekly</changefreq></url>"
                 for u in urls
             )
-            xml_body = (
+            xml = (
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                + xml_items
+                + items
                 + "</urlset>"
             )
-            self._send_bytes(xml_body.encode("utf-8"), "application/xml; charset=utf-8")
+            self._send_bytes(xml.encode("utf-8"), "application/xml; charset=utf-8")
             return
 
-        if path == "/og/card.png":
+        if path in ("/og/glass.png", "/og/card.png"):
             try:
-                bar_a = float(params.get("a", ["16.4"])[0])
+                lvl = float(params.get("lvl", ["64"])[0])
+                if not math.isfinite(lvl):
+                    lvl = 64.0
             except ValueError:
-                bar_a = 16.4
-            try:
-                bar_b = float(params.get("b", ["8.4"])[0])
-            except ValueError:
-                bar_b = 8.4
-            png_bytes = render_og_card_png(
-                label=params.get("label", ["BLIND BUY CHECK"])[0],
-                headline=params.get("headline", ["SALKKA-MALKKA"])[0],
-                metric_line=params.get("metric", ["GENRANK.COM LIVE DATA"])[0],
+                lvl = 64.0
+            png = render_glass_og_png(
+                region_code=params.get("region", ["SEOUL-GANGNAM"])[0],
+                headline=params.get("headline", ["THE LAST SIP"])[0],
+                gap_line=params.get("gap", ["WATER CUTOFF CHECK"])[0],
                 week_label=params.get("week", ["WEEK LIVE"])[0],
-                bar_a_pct=bar_a,
-                bar_b_pct=bar_b,
+                water_level_pct=lvl,
             )
-            self._send_bytes(
-                png_bytes,
-                "image/png",
-                extra_headers={"Cache-Control": "public, max-age=3600"},
-            )
+            self._send_bytes(png, "image/png", extra_headers={"Cache-Control": "public, max-age=3600"})
             return
 
-        if path == "/calendar/cooling-off.ics":
-            cat_id = params.get("category", [None])[0]
-            brand_a_slug = params.get("brand_a", [""])[0]
-            brand_b_slug = params.get("brand_b", [""])[0]
-            price_krw = self._parse_int(params.get("price", ["89000"])[0], 89000, 1000, 50_000_000)
-            dataset, cat, analysis, _ = self._load_category_context(cat_id, override_key)
-            week_start = str(params.get("week", [dataset.get("meta", {}).get("week_start", "")])[0])
-            cat_name = cat.get("name_ko", "쇼핑") if cat else "쇼핑"
-            eff_cat_id = cat.get("id", cat_id or "products-fashion") if cat else (cat_id or "products-fashion")
+        # --- Multi-Event RFC 5545 .ics Calendar ---
+        if path == "/calendar/last-sip.ics":
+            region_slug = params.get("region", ["seoul-gangnam"])[0]
+            center_slug = params.get("center", [""])[0]
+            try:
+                hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+            except ValueError as exc:
+                self._send_bytes(
+                    str(exc).encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                    status=HTTPStatus.BAD_REQUEST,
+                    extra_headers={"Cache-Control": "private, no-store"},
+                )
+                return
 
-            def _name_for(sl: str, fallback: str) -> str:
-                if analysis:
-                    low = urllib.parse.unquote(sl).strip().lower()
-                    for d in analysis.get("divergences", []):
-                        if str(d.get("domain", "")).lower() == low or str(d.get("brand_id", "")).lower() == low:
-                            return str(d["brand_name"])
-                return urllib.parse.unquote(sl) or fallback
+            audit, diag, region_ko = self._load_region_audit(
+                region_slug,
+                override_key,
+                exam_hour=hh,
+                exam_minute=mm,
+                exam_date=exam_date,
+                exam_date_explicit=is_explicit,
+            )
+            if audit is None:
+                st = self._http_status_for_diag(diag)
+                if st == HTTPStatus.OK:
+                    st = HTTPStatus.NOT_FOUND
+                self._send_bytes(
+                    f"GenRank 데이터를 불러오지 못해 캘린더를 생성할 수 없습니다. ({diag.get('error_message') or '잠시 후 다시 시도해 주세요.'})".encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                    status=st,
+                    extra_headers={"Cache-Control": "private, no-store"},
+                )
+                return
 
-            name_a = _name_for(brand_a_slug, "후보 A")
-            name_b = _name_for(brand_b_slug, "후보 B")
-            share_url = f"{base_url}/vs/{urllib.parse.quote(eff_cat_id, safe='-_')}/{urllib.parse.quote(brand_a_slug or 'a', safe='-_')}/{urllib.parse.quote(brand_b_slug or 'b', safe='-_')}?price={price_krw}"
-            ics_text = build_cooling_off_ics(
-                brand_a_name=name_a,
-                brand_b_name=name_b,
-                category_name=cat_name,
-                price_krw=price_krw,
-                share_url=share_url,
-                genrank_url=genrank_category_url(eff_cat_id, week_start),
-                week_start=week_start,
+            norm = urllib.parse.unquote(center_slug).strip().lower()
+            if norm:
+                center = next(
+                    (c for c in audit["centers"] if c["slug"].lower() == norm or c["name"].lower() == norm),
+                    None,
+                )
+                if center is None:
+                    self._send_bytes(
+                        "요청한 검진센터가 이번 주 지역 추천 목록에 없어 다른 병원 일정으로 대체하지 않습니다.".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                        status=HTTPStatus.NOT_FOUND,
+                        extra_headers={"Cache-Control": "private, no-store"},
+                    )
+                    return
+            else:
+                center = audit.get("default_center")
+                if center is None:
+                    self._send_bytes(
+                        "선택 가능한 검진센터 데이터가 없습니다.".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                        status=HTTPStatus.NOT_FOUND,
+                        extra_headers={"Cache-Control": "private, no-store"},
+                    )
+                    return
+
+            tm = center.get("timing") if center.get("has_numeric_cutoff") else None
+            ics_text = build_last_sip_ics(
+                center_name=center["name"],
+                region_name_ko=region_ko,
+                exam_date=exam_date,
+                exam_hour=hh,
+                exam_minute=mm,
+                dinner_axis_min=tm["dinner_axis_min"] if tm else None,
+                water_axis_min=tm["water_axis_min"] if tm else None,
+                official_url=center["official_url"] if center.get("official_url") else genrank_regional_question_url(region_slug),
+                genrank_url=center["genrank_url"],
+                week_start=audit.get("week_start", ""),
             )
             self._send_bytes(
                 ics_text.encode("utf-8"),
                 "text/calendar; charset=utf-8",
                 extra_headers={
-                    "Content-Disposition": 'attachment; filename="salkka-malkka-7day-recheck.ics"'
+                    "Content-Disposition": 'attachment; filename="last-sip-checkup-prep.ics"',
+                    "Cache-Control": "private, no-store",
                 },
             )
             return
 
-        # --- JSON & Export APIs (100% preserved + week-aware cache diagnostics) ---
+        # --- JSON Health & Evidence APIs ---
         if path == "/api/health":
             self._send_json(
                 {
                     "status": "ok",
-                    "service": "salkka-malkka-genrank",
+                    "service": "last-sip-genrank",
                     "auth_configured": bool(self.server.client.resolve_api_key(override_key)),
                     "base_url": self.server.client.config.get("base_url"),
-                    "week_refreshes": self.server.client._week_refreshes,
+                    "week_refresh_count": len(self.server.client._week_refresh_history),
                 }
             )
-            return
-
-        if path == "/api/schema":
-            self._send_json(
-                {
-                    "config": self.server.client.config,
-                    "auth_configured": bool(self.server.client.resolve_api_key(override_key)),
-                }
-            )
-            return
-
-        if path == "/api/overview":
-            live_param = params.get("live", [None])[0]
-            prefer_live = None if live_param is None else (live_param == "1")
-            category_id = params.get("category", [None])[0]
-            language = params.get("language", [None])[0]
-            dataset, cat, analysis, diag = self._load_category_context(
-                category_id, override_key, prefer_live=prefer_live, language=language
-            )
-            if cat is None or analysis is None:
-                self._send_json({"error": f"Category not found: {category_id}"}, status=HTTPStatus.NOT_FOUND)
-                return
-            cat_summaries = [
-                {
-                    "id": c["id"],
-                    "region": c["region"],
-                    "name_ko": c["name_ko"],
-                    "name_en": c["name_en"],
-                    "prompt_count": c["prompt_count"],
-                    "brand_count": len(c.get("brands", [])) or int(c.get("brand_count_hint", 0)),
-                }
-                for c in dataset.get("categories", [])
-            ]
-            self._send_json(
-                {
-                    "meta": dataset["meta"],
-                    "connection": diag,
-                    "categories": cat_summaries,
-                    "active_category": analysis,
-                }
-            )
-            return
-
-        if path == "/api/export":
-            category_id = params.get("category", [None])[0]
-            brand_id = params.get("brand", [None])[0]
-            fmt = params.get("format", ["md"])[0].lower()
-            live_param = params.get("live", [None])[0]
-            prefer_live = None if live_param is None else (live_param == "1")
-            dataset, cat, analysis, _ = self._load_category_context(
-                category_id, override_key, prefer_live=prefer_live
-            )
-            if cat is None or analysis is None or not brand_id:
-                self._send_json(
-                    {"error": "Both valid category and brand query parameters are required."},
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-                return
-            try:
-                if fmt == "csv":
-                    csv_text = export_brand_benchmark_csv(dataset["meta"], analysis, brand_id)
-                    self._send_bytes(
-                        csv_text.encode("utf-8"),
-                        "text/csv; charset=utf-8",
-                        extra_headers={"Content-Disposition": f'attachment; filename="genrank-{brand_id}.csv"'},
-                    )
-                else:
-                    md_text = export_brand_benchmark_markdown(dataset["meta"], analysis, brand_id)
-                    self._send_bytes(
-                        md_text.encode("utf-8"),
-                        "text/markdown; charset=utf-8",
-                        extra_headers={"Content-Disposition": f'attachment; filename="genrank-{brand_id}.md"'},
-                    )
-            except KeyError as exc:
-                self._send_json({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-            return
-
-        if path == "/data/demo_snapshot.json":
-            self._serve_file(DATA_DIR / "demo_snapshot.json")
-            return
-
-        # --- 100% SSR HTML Pages (Dedicated URLs for Home, Category, Brand, Question, VS Share) ---
-        if path in ("/", ""):
-            dataset, cat, analysis, diag = self._load_category_context(None, override_key)
-            if cat is None or analysis is None:
-                self._send_html("<h1>데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</h1>", status=HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            html_out = render_main_or_category_page(
-                base_url=base_url,
-                dataset=dataset,
-                analysis=analysis,
-                diag=diag,
-                selected_a=params.get("a", [""])[0],
-                selected_b=params.get("b", [""])[0],
-                price_krw=self._parse_int(params.get("price", ["89000"])[0], 89000, 1000, 50_000_000),
-                months=self._parse_int(params.get("months", ["12"])[0], 12, 1, 120),
-                goal=params.get("goal", ["value"])[0],
-                is_home=True,
-            )
-            self._send_html(html_out)
             return
 
         parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/") if p]
 
-        # /c/{category_key}
-        if len(parts) == 2 and parts[0] == "c":
-            cat_key = parts[1]
-            dataset, cat, analysis, diag = self._load_category_context(cat_key, override_key)
-            if cat is None or analysis is None:
-                self._send_html("<h1>요청하신 카테고리를 찾지 못했습니다. <a href='/'>첫 화면으로 이동</a></h1>", status=HTTPStatus.NOT_FOUND)
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "evidence":
+            if not _VALID_REGION_SLUG_RE.fullmatch(parts[2]):
+                self._send_json({"ok": False, "error": "Invalid region slug"}, status=HTTPStatus.NOT_FOUND)
                 return
-            html_out = render_main_or_category_page(
+            audit, diag, _ = self._load_region_audit(parts[2], override_key)
+            if audit is None:
+                st = self._http_status_for_diag(diag)
+                self._send_json({"ok": False, "diag": diag}, status=st)
+                return
+            self._send_json({"ok": True, "diag": diag, "audit": audit})
+            return
+
+        # --- 100% SSR HTML Pages ---
+        if path in ("/", ""):
+            try:
+                hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+            except ValueError as exc:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="잘못된 예약 시각 또는 날짜 형식입니다",
+                        message=str(exc),
+                    ),
+                    status=HTTPStatus.BAD_REQUEST,
+                    cache_control="private, no-store",
+                )
+                return
+            audit, diag, region_ko = self._load_region_audit(
+                "seoul-gangnam",
+                override_key,
+                exam_hour=hh,
+                exam_minute=mm,
+                exam_date=exam_date,
+                exam_date_explicit=is_explicit,
+            )
+            req_center = params.get("center", [""])[0]
+            if audit is not None and req_center.strip() and self._find_center(audit, req_center) is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="요청한 검진센터를 이번 주 목록에서 찾지 못했습니다",
+                        message="다른 병원 시간표나 캘린더로 자동 대체하지 않습니다. 아래 지역 목록에서 예약 병원을 다시 선택해 주세요.",
+                        diag=diag,
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            html_out = render_region_or_home_page(
                 base_url=base_url,
-                dataset=dataset,
-                analysis=analysis,
+                audit=audit,
                 diag=diag,
-                selected_a=params.get("a", [""])[0],
-                selected_b=params.get("b", [""])[0],
-                price_krw=self._parse_int(params.get("price", ["89000"])[0], 89000, 1000, 50_000_000),
-                months=self._parse_int(params.get("months", ["12"])[0], 12, 1, 120),
-                goal=params.get("goal", ["value"])[0],
+                region_slug="seoul-gangnam",
+                region_name_ko=region_ko,
+                selected_center_slug=req_center,
+                is_home=True,
+            )
+            st = HTTPStatus.OK if audit is not None else self._http_status_for_diag(diag)
+            self._send_html(html_out, status=st, cache_control="public, max-age=120" if st == HTTPStatus.OK else "no-store")
+            return
+
+        # /r/{region_slug}
+        if len(parts) == 2 and parts[0] == "r":
+            if not _VALID_REGION_SLUG_RE.fullmatch(parts[1]):
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="지원하지 않는 지역 경로입니다",
+                        message="올바른 지역 코드를 선택해 주세요.",
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            try:
+                hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+            except ValueError as exc:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=parts[1],
+                        heading="잘못된 예약 시각 또는 날짜 형식입니다",
+                        message=str(exc),
+                    ),
+                    status=HTTPStatus.BAD_REQUEST,
+                    cache_control="private, no-store",
+                )
+                return
+            audit, diag, region_ko = self._load_region_audit(
+                parts[1],
+                override_key,
+                exam_hour=hh,
+                exam_minute=mm,
+                exam_date=exam_date,
+                exam_date_explicit=is_explicit,
+            )
+            req_center = params.get("center", [""])[0]
+            if audit is not None and req_center.strip() and self._find_center(audit, req_center) is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=parts[1],
+                        heading="요청한 검진센터를 이번 주 목록에서 찾지 못했습니다",
+                        message="다른 병원 시간표나 캘린더로 자동 대체하지 않습니다. 아래 지역 목록에서 예약 병원을 다시 선택해 주세요.",
+                        diag=diag,
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            html_out = render_region_or_home_page(
+                base_url=base_url,
+                audit=audit,
+                diag=diag,
+                region_slug=parts[1],
+                region_name_ko=region_ko,
+                selected_center_slug=req_center,
                 is_home=False,
             )
-            self._send_html(html_out)
+            st = HTTPStatus.OK if audit is not None else self._http_status_for_diag(diag)
+            self._send_html(html_out, status=st, cache_control="public, max-age=120" if st == HTTPStatus.OK else "no-store")
             return
 
-        # /e/{category_key}/{brand_slug}
+        # /e/{region_slug}/{center_slug}
         if len(parts) == 3 and parts[0] == "e":
-            cat_key, brand_slug = parts[1], parts[2]
-            dataset, cat, analysis, diag = self._load_category_context(cat_key, override_key)
-            if cat is None or analysis is None:
-                self._send_html("<h1>요청하신 카테고리를 찾지 못했습니다. <a href='/'>첫 화면으로 이동</a></h1>", status=HTTPStatus.NOT_FOUND)
+            try:
+                hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+            except ValueError as exc:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=parts[1],
+                        heading="잘못된 예약 시각 또는 날짜 형식입니다",
+                        message=str(exc),
+                    ),
+                    status=HTTPStatus.BAD_REQUEST,
+                    cache_control="private, no-store",
+                )
                 return
-            html_out = render_brand_page(
-                base_url=base_url,
-                dataset=dataset,
-                analysis=analysis,
-                diag=diag,
-                brand_slug=brand_slug,
+            audit, diag, region_ko = self._load_region_audit(
+                parts[1],
+                override_key,
+                exam_hour=hh,
+                exam_minute=mm,
+                exam_date=exam_date,
+                exam_date_explicit=is_explicit,
+            )
+            if audit is None:
+                html_out = render_region_or_home_page(
+                    base_url=base_url, audit=None, diag=diag, region_slug=parts[1], region_name_ko=region_ko, is_home=False
+                )
+                st = self._http_status_for_diag(diag)
+                self._send_html(html_out, status=st if st != HTTPStatus.OK else HTTPStatus.NOT_FOUND, cache_control="no-store")
+                return
+            html_out = render_center_detail_page(
+                base_url=base_url, audit=audit, diag=diag, center_slug=parts[2]
             )
             if html_out is None:
-                self._send_html(f"<h1>브랜드를 찾지 못했습니다. <a href='/c/{urllib.parse.quote(cat_key, safe='-_')}'>분야로 돌아가기</a></h1>", status=HTTPStatus.NOT_FOUND)
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=parts[1],
+                        heading="요청한 검진센터를 이번 주 목록에서 찾지 못했습니다",
+                        message="다른 병원 시간표로 자동 대체하지 않습니다. 아래 지역 목록에서 예약 병원을 다시 선택하거나 병원 공식 안내문을 확인해 주세요.",
+                        diag=diag,
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
                 return
             self._send_html(html_out)
             return
 
-        # /q/{category_key}/{question_slug}
-        if len(parts) == 3 and parts[0] == "q":
-            cat_key, q_slug = parts[1], parts[2]
-            dataset, cat, analysis, diag = self._load_category_context(cat_key, override_key)
-            if cat is None or analysis is None:
-                self._send_html("<h1>요청하신 카테고리를 찾지 못했습니다. <a href='/'>첫 화면으로 이동</a></h1>", status=HTTPStatus.NOT_FOUND)
+        # /q/{question_slug} — strictly require services-health-checkup--{valid_region}
+        if len(parts) == 2 and parts[0] == "q":
+            q_slug = parts[1]
+            if not q_slug.startswith("services-health-checkup--"):
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="존재하지 않는 질문 페이지입니다",
+                        message="건강검진 지역 질문(services-health-checkup--지역코드)만 지원합니다.",
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
                 return
-            q_res = self.server.client.load_question_results(q_slug, override_key=override_key)
-            html_out = render_question_page(
-                base_url=base_url,
-                dataset=dataset,
-                analysis=analysis,
-                diag=diag,
-                question_slug=q_slug,
-                q_results=q_res,
-            )
-            self._send_html(html_out)
-            return
-
-        # /vs/{category_key}/{slug_a}/{slug_b}
-        if len(parts) == 4 and parts[0] == "vs":
-            cat_key, slug_a, slug_b = parts[1], parts[2], parts[3]
-            dataset, cat, analysis, diag = self._load_category_context(cat_key, override_key)
-            if cat is None or analysis is None:
-                self._send_html("<h1>요청하신 비교 페이지를 찾지 못했습니다. <a href='/'>첫 화면으로 이동</a></h1>", status=HTTPStatus.NOT_FOUND)
+            region_slug = q_slug.split("--", 1)[1]
+            if not _VALID_REGION_SLUG_RE.fullmatch(region_slug):
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="유효하지 않은 지역 질문입니다",
+                        message="지역 목록에서 원하는 지역을 선택해 주세요.",
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
                 return
-            html_out = render_vs_share_page(
-                base_url=base_url,
-                dataset=dataset,
-                analysis=analysis,
-                diag=diag,
-                slug_a=slug_a,
-                slug_b=slug_b,
-                price_krw=self._parse_int(params.get("price", ["89000"])[0], 89000, 1000, 50_000_000),
-                months=self._parse_int(params.get("months", ["12"])[0], 12, 1, 120),
-                goal=params.get("goal", ["value"])[0],
-            )
-            self._send_html(html_out)
+            audit, diag, region_ko = self._load_region_audit(region_slug, override_key)
+            if audit is None:
+                html_out = render_region_or_home_page(
+                    base_url=base_url, audit=None, diag=diag, region_slug=region_slug, region_name_ko=region_ko, is_home=False
+                )
+                self._send_html(html_out, status=self._http_status_for_diag(diag), cache_control="no-store")
+                return
+            self._send_html(render_question_audit_page(base_url=base_url, audit=audit, diag=diag))
             return
 
-        # Static assets (/static/styles.css, /static/app.js)
-        if path == "/static/styles.css":
-            self._send_bytes(
-                EDITORIAL_CSS.encode("utf-8"),
-                "text/css; charset=utf-8",
-                extra_headers={"Cache-Control": "public, max-age=3600"},
-            )
+        # /evidence/{region_slug}
+        if len(parts) == 2 and parts[0] == "evidence":
+            if not _VALID_REGION_SLUG_RE.fullmatch(parts[1]):
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug="seoul-gangnam",
+                        heading="유효하지 않은 지역 경로입니다",
+                        message="올바른 지역 코드를 선택해 주세요.",
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="no-store",
+                )
+                return
+            audit, diag, region_ko = self._load_region_audit(parts[1], override_key)
+            if audit is None:
+                html_out = render_region_or_home_page(
+                    base_url=base_url, audit=None, diag=diag, region_slug=parts[1], region_name_ko=region_ko, is_home=False
+                )
+                self._send_html(html_out, status=self._http_status_for_diag(diag), cache_control="no-store")
+                return
+            self._send_html(render_evidence_page(base_url=base_url, audit=audit, diag=diag))
             return
 
+        # /card (Link-accessible share card — strictly noindex + private, no-store, NEVER swaps missing center!)
+        if path == "/card":
+            region_slug = params.get("region", ["seoul-gangnam"])[0]
+            center_slug = params.get("center", [""])[0]
+            try:
+                hh, mm, _, exam_date, is_explicit = self._parse_appointment_params(params)
+            except ValueError as exc:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=region_slug,
+                        heading="잘못된 예약 시각 또는 날짜 형식입니다",
+                        message=str(exc),
+                    ),
+                    status=HTTPStatus.BAD_REQUEST,
+                    cache_control="private, no-store",
+                )
+                return
+            audit, diag, region_ko = self._load_region_audit(
+                region_slug,
+                override_key,
+                exam_hour=hh,
+                exam_minute=mm,
+                exam_date=exam_date,
+                exam_date_explicit=is_explicit,
+            )
+            if audit is None:
+                html_out = render_region_or_home_page(
+                    base_url=base_url, audit=None, diag=diag, region_slug=region_slug, region_name_ko=region_ko, is_home=False
+                )
+                st = self._http_status_for_diag(diag)
+                self._send_html(html_out, status=st if st != HTTPStatus.OK else HTTPStatus.NOT_FOUND, cache_control="private, no-store")
+                return
+            html_out = render_personal_share_card(
+                base_url=base_url, audit=audit, diag=diag, center_slug=center_slug
+            )
+            if html_out is None:
+                self._send_html(
+                    render_error_page(
+                        base_url=base_url,
+                        region_slug=region_slug,
+                        heading="공유된 검진센터 링크가 만료되었거나 목록에 없습니다",
+                        message="다른 병원 시간표로 자동 대체하지 않습니다. 아래 지역 목록에서 예약 병원을 다시 선택해 새 링크를 만들어 주세요.",
+                        diag=diag,
+                    ),
+                    status=HTTPStatus.NOT_FOUND,
+                    cache_control="private, no-store",
+                )
+                return
+            self._send_html(html_out, cache_control="private, no-store")
+            return
+
+        # --- Static Files ---
         rel = path.lstrip("/")
         if rel.startswith("static/"):
             rel = rel[len("static/"):]
@@ -484,49 +668,30 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
             return
 
         if candidate.is_file():
-            self._serve_file(candidate)
+            ctype, _ = mimetypes.guess_type(str(candidate))
+            if not ctype:
+                ctype = "application/octet-stream"
+            if ctype.startswith(("text/", "application/javascript", "application/json")):
+                ctype = f"{ctype}; charset=utf-8"
+            self._send_bytes(candidate.read_bytes(), ctype, extra_headers={"Cache-Control": "public, max-age=3600"})
         else:
-            self._send_html("<h1>페이지를 찾을 수 없습니다. <a href='/'>살까 말까 첫 화면으로 돌아가기</a></h1>", status=HTTPStatus.NOT_FOUND)
-
-    def do_POST(self) -> None:  # noqa: N802
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/api/connection-test":
-            self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
-            return
-
-        body = self._read_json_body()
-        override_key = self.headers.get("X-GenRank-Api-Key") or body.get("api_key")
-        endpoint_key = str(body.get("endpoint_key", "categories"))
-        override_base_url = body.get("base_url")
-        override_path = body.get("path")
-        query = body.get("query") if isinstance(body.get("query"), dict) else None
-
-        result = self.server.client.probe_live_endpoint(
-            endpoint_key=endpoint_key,
-            override_key=override_key,
-            override_base_url=override_base_url,
-            override_path=override_path,
-            query=query,
-        )
-        self._send_json(result)
-
-    def _serve_file(self, file_path: Path) -> None:
-        ctype, _ = mimetypes.guess_type(str(file_path))
-        if not ctype:
-            ctype = "application/octet-stream"
-        if ctype.startswith(("text/", "application/javascript", "application/json")):
-            ctype = f"{ctype}; charset=utf-8"
-        self._send_bytes(file_path.read_bytes(), ctype)
+            self._send_html(
+                render_error_page(
+                    base_url=base_url,
+                    region_slug="seoul-gangnam",
+                    heading="페이지를 찾을 수 없습니다",
+                    message="요청한 주소가 존재하지 않습니다. 첫 화면으로 이동해 주세요.",
+                ),
+                status=HTTPStatus.NOT_FOUND,
+                cache_control="no-store",
+            )
 
 
 def run_server(host: str | None = None, port: int | None = None) -> None:
     bind_host = host or os.environ.get("GENRANK_RADAR_HOST", "127.0.0.1")
-    bind_port = port or int(
-        os.environ.get("PORT", os.environ.get("GENRANK_RADAR_PORT", "8787"))
-    )
-    client = GenRankClient()
-    httpd = GenRankRadarServer((bind_host, bind_port), client=client)
-    print(f"살까 말까 (GenRank API v2 SSR) listening on http://{bind_host}:{bind_port}", flush=True)
+    bind_port = port or int(os.environ.get("PORT", os.environ.get("GENRANK_RADAR_PORT", "8787")))
+    httpd = GenRankRadarServer((bind_host, bind_port), client=GenRankClient())
+    print(f"마지막 한 모금 (GenRank API v2 SSR) listening on http://{bind_host}:{bind_port}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

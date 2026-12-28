@@ -1,40 +1,38 @@
-# 買う？買わない？（Salkka-Malkka）— GenRank.com API v2 連動・購入直前ブラインド判定ツール
+# 最後の一口（The Last Sip / 마지막 한 모금）— GenRank.com API v2 連動・健康診断前の最終飲水時計
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
 **ライブ公開 URL**: https://genrank-radar.onrender.com  
 **データ出典**: `출처: GenRank.com`（公式週次ライブ API v2）
 
+> **医療安全上の注意**: 予約病院から受け取った公式案内が最優先です。処方薬の服用を自己判断で中止・変更しないでください。
+
 ## サービス概要
 
-**《買う？買わない？（살까 말까）》** は、**今夜ネットショップの購入ボタンを押す直前**に「PR記事やステマ口コミに流されていないか」を確認したい一般消費者のための意思決定ツールです。
+**《最後の一口（마지막 한 모금）》** は、**翌朝の健康診断を控えた前夜 20 時**に「何時までなら水を飲んでいいのか」と迷う受診者やご家族のための準備支援サービスです。
 
-単なる順位表やダッシュボードではなく、リアルタイムの **GenRank.com API v2** 週次データを 3 つの体験へ組み替えました：
+**GenRank.com API v2** の地域別健康診断センター AI 推薦回答（`services-health-checkup--{region}`）を、**韓国主要病院・健診センターの一次公式注意事項**（`.or.kr`、`.ac.kr`、`.healthcare`、`.org`、`.com`）と照合した結果、受診準備の行動を変える具体的な差異が明らかになりました：
+- **同じ地域（江南）**・**同じ午前 09:00 受診**でも、数値型の飲水締切が明記された AI 推薦機関の間で公式の飲水締切時刻は**最大 5 時間**異なります（`KMI 20:00` → `江南セブランス・江北サムスン 21:00` → `サムスンソウル病院 23:00` 深夜 0 時と検査 10 時間前の早い方 → `ソウル大学病院江南センター 01:00`、検査 8 時間前）。
+- 一方、リアルタイムの AI 推薦原文では具体的な飲水締切時刻や服薬確認案内はほとんど触れられていません。
+- **厳格な医療誠実性（`identity_verified` と `has_numeric_cutoff` の分離）**：地域・分院・除外キーワード検証（`allowed_regions` + `exclude_keywords`）により他分院への誤一致（例：盆唐ソウル大病院をソウル大病院江南センターに誤照合）を防ぎます。「就寝前まで」などの条件型案内、午後公式基準が未明示の機関、未確認施設については**数値時刻を一切推測せず**、公式案内リンクのみを提示します。
 
-1. **ブランド名を隠したブラインド二択対決（`/`、`/c/{category_key}`）**：2 つの実在ブランドの名称を隠した状態で、6 つの AI モデルの推薦率と 95% Wilson 信頼区間の差、直近 11 週の推移、引用元エコシステム構成（ブログ・コミュニティ / 動画レビュー / EC サイト）のみを見て選択します。選んだ瞬間にブランド名と隠れたプラットフォーム偏りが明かされます。
-2. **予算・1 日あたりコストを加味した 1 分購入判定＆7 日間保留ワークフロー（`/vs/{category_key}/{slug_a}/{slug_b}`、`/calendar/cooling-off.ics`）**：GenRank の実測データに購入予定価格・使用予定月数（1 日あたりの使用単価）・購入目的（コスパ重視 / ギフト / 長期利用）を組み合わせ、結果画面からそのまま次の行動へ進めます：
-   - 翌週月曜日の GenRank 新規計測週に合わせた **7 日間保留カレンダー（`.ics`）のダウンロード**
-   - ブラウザの **7 日保留リスト保存**（翌週以降に再訪問すると、保存時と最新週の順位・推薦率変化を自動比較）
-   - 家族や友人に二択投票を依頼できる **専用共有リンク**（`navigator.share` / クリップボードコピー）
-   - 最安値検索・リアルなデメリット動画レビューへのワンクリック遷移
-3. **100% サーバーサイドレンダリング（SSR）のカテゴリ・ブランド・質問別個別 URL（`/c/{key}`、`/e/{key}/{slug}`、`/q/{key}/{question_slug}`）**：初期 HTML 内にリアルタイム実測データ、ページ別 `<title>`・`<meta name="description">`・標準ライブラリのみで生成する `1200×630` PNG `og:image`（`/og/card.png`）・JSON-LD・`/robots.txt`・`/sitemap.xml`・計測週表記、および公式 `GenRank.com` 各ページ（`/ko-kr/c/...`、`/ko-kr/w/.../c/...`、`/ko-kr/e/...`、`/ko-kr/q/...`、`/ko-kr/sources`）への直接リンクを備えています。
+## 主な機能
+
+1. **水面を直接ドラッグできる「最後の一口」グラス（`/`・`/r/{region}`）**：タッチ・マウス・`aria-valuetext` 対応のキーボードスライダーで水面を上下に動かし、前夜 18:00 から夕食締切・飲水締切（正確な締切ライン通過時に短いバイブレーション `navigator.vibrate`）・選択した予約日と時刻（`08:00`、`09:00`、`10:00`、`13:30`）を確認できます。推薦機関を切り替えると締切ラインが即座に変化します。
+2. **100% SSR 原文検証＆再現可能な根拠ページ（`/q/{slug}`・`/evidence/{region}`・`/api/evidence/{region}`）**：明示的に `status == "ok"` かつ空でない文字列回答のみを分母とし、具体的飲水時刻・絶食時間のみ・一般言及・未言及の 4 区分に分類して判定根拠文を PC・モバイル双方で表示します。言及回数や計測週が欠損している場合に仮値を生成せず、全データ横に `GenRank.com` 公式リンクを明記します。
+3. **すぐ行動につながる準備ツール（`/calendar/last-sip.ics`・`/card`）**：RFC 5545 準拠 `.ics` カレンダー（UTC `Z` 時刻、UTF-8 75 オクテット折り返し、確認済み夕食・飲水締切の有無と重複に応じ 1〜3 件の予定、15 分前 `VALARM` 付）、病院・予約日ごとに分離されたローカルチェックリスト、検索除外（`noindex`, `private, no-store`）の**リンク保有者向け家族共有カード**を提供します。共有リンクの病院が今週の地域一覧にない場合は別病院へ置換せず HTTP `404` を返します。
+4. **障害耐性と単調週次キャッシュ更新**：週次検知の直列化、レスポンス構造検証後のキャッシュ置換、一意な一時ファイルによる原子的書き込みを実装。API エラー（`429`、`500`、タイムアウト、破損 JSON）時は正規の HTTP `503` とバナーを返し、`GENRANK_API_KEY` 未設定時は江南オフラインデモバナーを明示して他地域照会を無効化します。
 
 ## 使用している GenRank.com API v2 エンドポイント
 
-すべての API 通信はサーバー側で `Authorization: Bearer <GENRANK_API_KEY>` 環境変数のみを用いて実行し、ブラウザやリポジトリへキーを露出しません：
+すべての API 呼び出しはサーバー側環境変数 `Authorization: Bearer <GENRANK_API_KEY>` のみで実行し、ブラウザやソースコードへ露出しません：
 
-- `GET /api/v2/runs?language=ko&weeks=4` — 最新の完了計測週（`week_start`）を確認し、新しい週のデータが公開された時点でキャッシュを自動破棄・再取得します。
-- `GET /api/v2/categories?language=ko&limit=200` — 韓国語ショッピングカテゴリ一覧を取得。
-- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — 最新および前週のブランド順位を取得。
-- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — 各 AI モデルの試行・言及回数から Wilson 95% 信頼区間を算出。
-- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — 週次推移とノイズフロア比（SNR）による急上昇・急落判定。
-- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — 引用ドメイン比率と情報源エコシステム分類。
-- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — 実際の購入相談質問一覧を取得。
-- `GET /api/v2/questions/{slug}/results?language=ko` — 個別質問ページ（`/q/{key}/{slug}`）向けの推薦ブランドを取得。
+- `GET /api/v2/runs?language=ko&weeks=4` — 新しい計測週（`week_start`）を単調検知し、構造検証完了後のみキャッシュを置換（障害時は直前の有効キャッシュを保持）。
+- `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` — 韓国各地域の健診センター推薦 AI 原文（`response_text`, `status`）と推薦機関を取得。
 
-## ローカル起動・テスト実行
+## ローカル実行・自動回帰テスト
 
-外部パッケージ不要（Python 3.10+ 標準ライブラリのみ）：
+外部依存ゼロ（**Python 3.10+** 標準ライブラリのみ）：
 
 ```bash
 export GENRANK_API_KEY="取得した_GenRank_API_v2_キー"
@@ -42,7 +40,7 @@ python server.py
 # http://127.0.0.1:8787 を開く
 ```
 
-自動テスト実行（統計計算、ブラインド対決、`.ics` カレンダー、PNG OG 画像、週次キャッシュ自動更新、SSR/SEO ルート、セキュリティ検証）：
+自動回帰テスト実行（分院誤一致防止・午前/午後および `13:30` 一貫性・失効共有リンクの別病院置換禁止・KST 深夜/年跨ぎ境界・有効分母と仮言及数禁止・`429`/`500`/タイムアウト/空応答/破損 JSON 障害注入・並行週次後退防止・RFC 5545 UTF-8 折り返し・PNG OG・Python 3.10 構文検査・SSR/SEO 検証）：
 
 ```bash
 python -m unittest discover -s tests -v
@@ -50,5 +48,5 @@ python -m unittest discover -s tests -v
 
 ## 出典・ライセンス
 
-- データ出典：**출처: GenRank.com**（https://www.genrank.com）
+- データ出典：**출처: GenRank.com**（https://www.genrank.com/ko-kr/c/services-health-checkup）
 - MIT License。

@@ -1,40 +1,21 @@
 {
-  "schema_version": "2.1.0",
+  "schema_version": "3.1.0",
   "base_url": "https://www.genrank.com/api/v2",
   "default_language": "ko",
-  "cache_ttl_seconds": 600,
-  "week_check_interval_seconds": 300,
+  "cache_ttl_seconds": 3600,
+  "week_check_interval_seconds": 1800,
+  "ssr_timeout_seconds": 8,
   "auth": {
     "header": "Authorization",
     "prefix": "Bearer ",
     "alt_header": "",
     "env_var": "GENRANK_API_KEY"
   },
-  "timeout_seconds": 15,
+  "timeout_seconds": 10,
   "endpoints": {
-    "categories": "/categories",
-    "category_detail": "/categories/{key}",
-    "rankings": "/categories/{key}/rankings",
-    "matrix": "/categories/{key}/matrix",
-    "history": "/categories/{key}/history",
-    "citations": "/categories/{key}/citations",
-    "questions": "/categories/{key}/questions",
-    "question_results": "/questions/{slug}/results",
-    "graph": "/categories/{key}/graph",
-    "entity_overview": "/entities/{id}/overview",
-    "entity_search": "/entities/search",
     "runs": "/runs",
-    "models": "/models",
-    "sources": "/sources",
-    "methodology": "/methodology"
-  },
-  "query_params": {
-    "language": "language",
-    "limit": "limit",
-    "weeks": "weeks",
-    "top": "top",
-    "urls": "urls"
+    "question_results": "/questions/{slug}/results"
   },
   "attribution": "출처: GenRank.com",
-  "notes": "Aligned 1:1 with official GenRank.com API v2 (/api/v2/openapi.json). Calls /runs (for automatic week-change cache invalidation), /categories, /categories/{key}/rankings, /matrix, /history, /citations, and /categories/{key}/questions server-side with Authorization: Bearer <GENRANK_API_KEY> and ETag support."
+  "notes": "Calls GET /api/v2/runs?language=ko&weeks=4 (serialized monotonic week detection) and GET /api/v2/questions/services-health-checkup--{region}/results?language=ko server-side using Authorization: Bearer <GENRANK_API_KEY>."
 }

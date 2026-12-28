@@ -1,0 +1,1200 @@
+"""100% Server-Side Rendered (SSR) HTML pages for 《마지막 한 모금》 (The Last Sip).
+
+Strictly implements all data-integrity, medical-safety, Python 3.10+, accessibility,
+CSP, SEO, and mobile-evidence invariants:
+- Zero fabricated mention counts, zero fabricated fallback week dates, explicit demo banner.
+- Separates `identity_verified` from `has_numeric_cutoff` (`conditional`/`unverified` never guess numbers).
+- Unified `axis_min_to_svg_y` geometry and permanent SVG water/cutoff elements for seamless switching.
+- Exact `time=HH:MM` and `date=YYYY-MM-DD` propagation across SSR, `/e/`, `/card`, and `.ics`.
+- Explicit 404 center-not-found page (never silently swaps to another hospital).
+- Zero inline `onclick` handlers and zero backslashes inside f-string expressions (Python 3.10+).
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from api.protocol_audit import (
+    ALLOWED_EXAM_TIMES,
+    CLASSIFICATION_VERSION,
+    FEATURED_REGIONS,
+    format_korean_clock,
+    genrank_regional_category_url,
+    genrank_regional_question_url,
+)
+
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+STYLES_PATH = APP_ROOT / "static" / "styles.css"
+
+SVG_TOP_Y = 56.0
+SVG_BOT_Y = 246.0
+AXIS_START_MIN = 1080  # Previous day 18:00
+
+
+def _read_css() -> str:
+    return STYLES_PATH.read_text(encoding="utf-8")
+
+
+def _e(val: Any) -> str:
+    return html.escape(str(val if val is not None else ""), quote=True)
+
+
+def _q(val: str) -> str:
+    return urllib.parse.quote(str(val).strip(), safe="-_")
+
+
+def _safe_script_json(payload: Any) -> str:
+    """Safely serialize JSON for embedding inside <script> tags (Python 3.10+ safe)."""
+    return (
+        json.dumps(payload, ensure_ascii=False)
+        .replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _week_label(week_start: str, iso_week: str) -> str:
+    if week_start and iso_week and iso_week != week_start:
+        return f"측정 주: {week_start} ({iso_week}주차)"
+    if week_start:
+        return f"측정 주: {week_start}"
+    return "측정 주 미확인"
+
+
+def _axis_min_to_svg_y(axis_min: float, exam_axis_min: float) -> float:
+    span = max(240.0, float(exam_axis_min - AXIS_START_MIN))
+    ratio = max(0.0, min(1.0, (float(axis_min) - AXIS_START_MIN) / span))
+    return round(SVG_TOP_Y + ratio * (SVG_BOT_Y - SVG_TOP_Y), 1)
+
+
+def _og_water_level_pct(center: dict[str, Any] | None) -> int:
+    if center and center.get("has_numeric_cutoff") and center.get("timing"):
+        tm = center["timing"]
+        span = max(240.0, float(tm["exam_axis_min"] - AXIS_START_MIN))
+        frac = max(0.15, min(0.85, (float(tm["water_axis_min"]) - AXIS_START_MIN) / span))
+        return int(round(frac * 100))
+    return 36
+
+
+def _mention_summary_text(center: dict[str, Any]) -> str:
+    m = center.get("mentions")
+    elig = center.get("eligible_models", 0)
+    if m is None:
+        return f"이번 질문 언급 순 #{center['list_order']} (언급 횟수 미제공)"
+    return f"이번 질문 유효 답변 {elig}건 중 {m}곳 언급 (#{center['list_order']})"
+
+
+def _short_clock(label: str) -> str:
+    return (
+        label.replace("검진 전날 ", "")
+        .replace("검진 당일 ", "당일 ")
+        .replace("전날 자정 ", "자정 ")
+    )
+
+
+def _build_status_banner(
+    diag: dict[str, Any],
+    stats: dict[str, Any] | None = None,
+    extra_warn: str = "",
+) -> tuple[str, str]:
+    """Return (css_class, message_html) for honest fault/demo/stale/empty/partial reporting."""
+    state = str(diag.get("state") or "live")
+    if extra_warn:
+        return "status-banner is-warn", _e(extra_warn)
+    if state == "demo":
+        return (
+            "status-banner is-warn",
+            "오프라인 데모 모드(강남 예시): 현재 GENRANK_API_KEY가 연결되지 않아 강남 예시 응답을 표시하고 있으며, 다른 지역 실시간 조회는 비활성화되어 있습니다.",
+        )
+    if state == "slow":
+        return "status-banner is-warn", "최신 측정 결과를 불러오고 있습니다. 잠시만 기다려 주세요."
+    if state == "stale":
+        stale_wk = _e(diag.get("stale_week_start") or diag.get("week_start") or "이전")
+        age_note = ""
+        if diag.get("stale_age_minutes") is not None:
+            age_note = f" · 약 {int(diag['stale_age_minutes'])}분 전 저장"
+        return (
+            "status-banner is-warn",
+            f"최신 결과를 불러오지 못해 {stale_wk} 측정값을 표시합니다{age_note}. ({_e(diag.get('error_message') or '일시적 지연')})",
+        )
+    if state == "not_found":
+        return "status-banner is-error", "요청하신 지역 또는 질문은 GenRank.com 측정 목록에 존재하지 않습니다."
+    if state == "empty":
+        return "status-banner is-warn", "이 지역은 이번 주 확인 가능한 답변이 없습니다. 아래에서 다른 지역을 선택해 주세요."
+    if state in ("timeout", "rate_limit", "server_error", "bad_json", "network", "api_error", "no_key"):
+        detail = _e(diag.get("error_message") or "일시적인 연결 오류")
+        return "status-banner is-error", f"현재 GenRank에 연결할 수 없습니다. ({detail})"
+    if stats and stats.get("excluded_responses", 0) > 0 and stats.get("total_responses", 0) > 0:
+        return (
+            "status-banner",
+            f"전체 {stats['total_responses']}건 중 확인 가능한 {stats['eligible_responses']}건을 분석했습니다 "
+            f"(비정상·빈 응답 {stats['excluded_responses']}건 제외).",
+        )
+    return "status-banner hidden", ""
+
+
+def _render_glass_svg(center: dict[str, Any] | None) -> str:
+    """ALWAYS render full SVG layers (#glass-water-fill, #glass-water-surface, #glass-fasting-zone,
+    #glass-cutoff-line, #glass-cursor-line) so unverified -> verified switching never breaks!
+    """
+    has_num = bool(center and center.get("has_numeric_cutoff") and center.get("timing"))
+    if has_num and center is not None:
+        tm = center["timing"]
+        cut_y = _axis_min_to_svg_y(tm["water_axis_min"], tm["exam_axis_min"])
+        # Initial SSR shows full drinking window from 18:00 (SVG_TOP_Y) down to cut_y
+        water_y = SVG_TOP_Y
+        fill_h = max(0.0, round(cut_y - water_y, 1))
+        fast_h = max(0.0, round(SVG_BOT_Y - cut_y, 1))
+        surf_op = "1" if fill_h > 0 else "0"
+        center_txt = _short_clock(tm["water_label_ko"])
+        sub_txt = f"공식 물 마감 · {tm['water_fast_hours']:.1f}시간 공복".replace(".0시간", "시간")
+        time_fill = "#EDF2F6"
+        time_size = "21"
+        cut_op = "1"
+    else:
+        cut_y = 154.0
+        water_y = 154.0
+        fill_h = 0.0
+        fast_h = 0.0
+        surf_op = "0"
+        if center and center.get("identity_verified"):
+            center_txt = "조건형 안내 확인"
+            sub_txt = "정확한 시각은 공식 안내문 참조"
+        else:
+            center_txt = "물 마감 시각 확인 필요"
+            sub_txt = "공식 안내문 직접 확인"
+        time_fill = "#E39A3C"
+        time_size = "15"
+        cut_op = "0.65"
+
+    return f"""
+    <svg class="glass-svg" id="last-sip-glass" viewBox="0 0 220 284" role="img" aria-label="검진 전 마지막 물 한 모금 시각을 보여 주는 유리컵">
+      <defs>
+        <clipPath id="glass-inner-clip">
+          <path d="M36 42 L184 42 L174 244 Q173 252 164 252 L56 252 Q47 252 46 244 Z" />
+        </clipPath>
+      </defs>
+      <g clip-path="url(#glass-inner-clip)">
+        <rect x="30" y="38" width="160" height="220" fill="#111A24" />
+        <rect id="glass-fasting-zone" x="34" y="{cut_y}" width="152" height="{fast_h}" fill="#E39A3C" fill-opacity="0.10" />
+        <rect id="glass-water-fill" x="34" y="{water_y}" width="152" height="{fill_h}" rx="3" fill="#4AB3C8" fill-opacity="0.72" />
+        <line id="glass-water-surface" x1="34" y1="{water_y}" x2="186" y2="{water_y}" stroke="#9AE2F0" stroke-width="3" opacity="{surf_op}" />
+        <line id="glass-cutoff-line" x1="20" y1="{cut_y}" x2="200" y2="{cut_y}" stroke="#E39A3C" stroke-width="2" stroke-dasharray="6 4" opacity="{cut_op}" />
+        <line id="glass-cursor-line" x1="34" y1="{water_y}" x2="186" y2="{water_y}" stroke="#EDF2F6" stroke-width="1.5" stroke-dasharray="3 3" opacity="0" />
+        <text id="glass-inside-time" x="110" y="132" text-anchor="middle" fill="{time_fill}" font-size="{time_size}" font-weight="700">{_e(center_txt)}</text>
+        <text id="glass-inside-note" x="110" y="156" text-anchor="middle" fill="#D2E6EE" font-size="11">{_e(sub_txt)}</text>
+      </g>
+      <path d="M34 38 L44 246 Q45 256 56 256 L164 256 Q175 256 176 246 L186 38"
+            fill="none" stroke="#CFDCE6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="110" cy="38" rx="76" ry="7" fill="none" stroke="#9DB2C4" stroke-width="2" />
+    </svg>
+    """
+
+
+def _render_shell(
+    *,
+    title: str,
+    description: str,
+    canonical_url: str,
+    og_image_url: str,
+    json_ld: dict[str, Any] | None,
+    region_slug: str,
+    week_start: str,
+    iso_week: str,
+    body_html: str,
+    boot_payload: dict[str, Any],
+    diag: dict[str, Any],
+    stats: dict[str, Any] | None = None,
+    extra_warn: str = "",
+    nav_query: str = "",
+    noindex: bool = False,
+) -> str:
+    css_inline = _read_css()
+    banner_cls, banner_msg = _build_status_banner(diag, stats, extra_warn=extra_warn)
+    robots_content = "noindex, nofollow" if noindex else "index, follow"
+    ld_tag = ""
+    if json_ld:
+        ld_serialized = _safe_script_json(json_ld)
+        ld_tag = f'<script type="application/ld+json">{ld_serialized}</script>'
+    boot_json = _safe_script_json(boot_payload)
+    wk_ko = _week_label(week_start, iso_week)
+    nav_qs = f"?{nav_query}" if nav_query else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{_e(title)}</title>
+  <meta name="description" content="{_e(description)}" />
+  <meta name="robots" content="{robots_content}" />
+  <link rel="canonical" href="{_e(canonical_url)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:site_name" content="마지막 한 모금 — 건강검진 물 마감 시계" />
+  <meta property="og:title" content="{_e(title)}" />
+  <meta property="og:description" content="{_e(description)}" />
+  <meta property="og:url" content="{_e(canonical_url)}" />
+  <meta property="og:image" content="{_e(og_image_url)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{_e(title)}" />
+  <meta name="twitter:description" content="{_e(description)}" />
+  <meta name="twitter:image" content="{_e(og_image_url)}" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>{css_inline}</style>
+  {ld_tag}
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="site-brand" href="/">
+        <strong>마지막 한 모금</strong>
+        <span>건강검진 물 마감 시계</span>
+      </a>
+      <nav class="topbar-links" aria-label="주요 메뉴">
+        <a href="/r/{_q(region_slug)}{_e(nav_qs)}#genrank-evidence">AI 답변 검증</a>
+        <a href="/r/{_q(region_slug)}{_e(nav_qs)}#hospital-spread">병원별 차이</a>
+        <a href="/evidence/{_q(region_slug)}">집계 근거</a>
+        <a class="source-chip" href="{_e(genrank_regional_category_url(region_slug))}" target="_blank" rel="noopener">출처: GenRank.com</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="status-banner" class="{banner_cls}" role="status" aria-live="polite">
+      <span id="status-banner-text">{banner_msg}</span>
+      <button type="button" class="btn-outline btn-compact" data-reload-btn="1">다시 시도</button>
+    </div>
+
+    <div class="safety-strip" role="note">
+      <strong>예약 병원의 안내문이 우선합니다. 약 복용은 임의로 변경하지 마세요.</strong>
+    </div>
+
+    {body_html}
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <div>
+        <strong>마지막 한 모금</strong> · 출처: <a href="https://www.genrank.com/ko-kr/c/services-health-checkup" target="_blank" rel="noopener">GenRank.com</a> ({_e(wk_ko)})
+      </div>
+      <div>
+        <a href="{_e(genrank_regional_question_url(region_slug))}" target="_blank" rel="noopener">GenRank 질문 원본</a> ·
+        <a href="/evidence/{_q(region_slug)}">집계 기준·근거</a> ·
+        <a href="/sitemap.xml">사이트맵</a>
+      </div>
+    </div>
+  </footer>
+
+  <script id="boot-data" type="application/json">{boot_json}</script>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
+"""
+
+
+def _render_region_links(region_slug: str, is_demo: bool) -> str:
+    parts = []
+    for r in FEATURED_REGIONS:
+        act = " active" if r["slug"] == region_slug else ""
+        if is_demo and r["slug"] != "seoul-gangnam":
+            parts.append(
+                f'<span class="region-link is-disabled" aria-disabled="true" title="실시간 API 키 연결 시 조회 가능">{_e(r["name_ko"])}</span>'
+            )
+        else:
+            parts.append(f'<a class="region-link{act}" href="/r/{_q(r["slug"])}">{_e(r["name_ko"])}</a>')
+    return "".join(parts)
+
+
+def _render_audit_table_rows(rows: list[dict[str, Any]]) -> str:
+    out = []
+    for row in rows:
+        v_text = row.get("verdict_ko", "제외")
+        med_txt = "언급" if row.get("medication_mentioned") else "미언급"
+        ev_sent = str(row.get("evidence_sentence") or "")
+        out.append(
+            "<tr>"
+            f"<td>{_e(row['model_name'])}</td>"
+            f"<td>{_e(v_text)}"
+            f"<details class=\"mobile-excerpt\"><summary>판정 근거 문장 보기</summary><p>{_e(ev_sent)}</p></details>"
+            f"</td>"
+            f"<td>{med_txt}</td>"
+            f"<td class=\"col-desktop-excerpt\">{_e(ev_sent)}</td>"
+            "</tr>"
+        )
+    return "".join(out)
+
+
+def render_region_or_home_page(
+    *,
+    base_url: str,
+    audit: dict[str, Any] | None,
+    diag: dict[str, Any],
+    region_slug: str,
+    region_name_ko: str,
+    selected_center_slug: str = "",
+    is_home: bool = True,
+) -> str:
+    """Render the immediate nightstand glass stage + live GenRank evidence + regional comparison."""
+    week_start = str((audit or {}).get("week_start") or diag.get("week_start") or "").strip()
+    iso_week = str((audit or {}).get("iso_week") or "").strip()
+    wk_ko = _week_label(week_start, iso_week)
+    is_demo = str(diag.get("state") or "") == "demo"
+
+    if audit is None or not audit.get("centers"):
+        region_links = _render_region_links(region_slug, is_demo=is_demo)
+        empty_body = f"""
+        <section class="stage-hero">
+          <div class="stage-title-row">
+            <h1>내일 검진, 물은 언제까지 마실 수 있을까요?</h1>
+            <p class="stage-subline">현재 {_e(region_name_ko)} 지역의 GenRank.com 주간 응답을 불러오지 못했습니다. 아래 버튼으로 다시 시도하거나 다른 지역을 확인해 주세요.</p>
+          </div>
+          <div class="action-strip">
+            <button type="button" class="btn-primary" data-reload-btn="1">다시 불러오기</button>
+            <a class="btn-outline" href="{_e(genrank_regional_question_url(region_slug))}" target="_blank" rel="noopener">GenRank.com 원본에서 직접 보기</a>
+          </div>
+        </section>
+        <section class="section">
+          <div class="section-head">
+            <h2>전국 건강검진 지역 선택</h2>
+            <span class="section-meta">출처: GenRank.com</span>
+          </div>
+          <div class="region-grid">{region_links}</div>
+        </section>
+        """
+        canon = f"{base_url.rstrip('/')}/" if is_home else f"{base_url.rstrip('/')}/r/{_q(region_slug)}"
+        og_q = {"region": region_slug}
+        if week_start:
+            og_q["week"] = f"WEEK {week_start}"
+        return _render_shell(
+            title=f"마지막 한 모금 — {region_name_ko} 건강검진 물 마감 시계 | 출처: GenRank.com",
+            description=f"{region_name_ko} AI 추천 건강검진센터별 공식 물 마감 시각 확인. 출처: GenRank.com.",
+            canonical_url=canon,
+            og_image_url=f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_q),
+            json_ld=None,
+            region_slug=region_slug,
+            week_start=week_start,
+            iso_week=iso_week,
+            body_html=empty_body,
+            boot_payload={"page_type": "empty", "region_slug": region_slug, "centers": []},
+            diag=diag,
+            stats=None,
+        )
+
+    centers = audit["centers"]
+    exam_time_hhmm = audit["exam_time_hhmm"]
+    exam_time_ko = audit["exam_time_ko"]
+    exam_date_iso = audit["exam_date_iso"]
+    exam_date_explicit = bool(audit.get("exam_date_explicit"))
+    exam_axis_min = 1440 + int(audit["exam_hour"]) * 60 + int(audit["exam_minute"])
+
+    extra_warn = ""
+    active = None
+    if selected_center_slug:
+        norm = urllib.parse.unquote(selected_center_slug).strip().lower()
+        active = next((c for c in centers if c["slug"].lower() == norm or c["name"].lower() == norm), None)
+        if active is None:
+            extra_warn = "요청한 검진센터를 이번 주 지역 추천 목록에서 찾지 못했습니다. 아래에서 예약 병원을 다시 선택해 주세요."
+    if active is None:
+        active = audit["default_center"] or centers[0]
+
+    stats = audit["stats"]
+    disc = audit["divergence_discovery"]
+    if disc["has_spread"] and disc["earliest_center"] and disc["latest_center"]:
+        e_c = disc["earliest_center"]
+        l_c = disc["latest_center"]
+        sp_txt = f"{disc['spread_hours']:.1f}".rstrip("0").rstrip(".")
+        hero_sub = (
+            f"AI가 추천한 {_e(region_name_ko)} 검진센터, 같은 {_e(exam_time_ko)} 검진이라도 "
+            f"<strong>{_e(e_c['name'])}({_e(_short_clock(e_c['timing']['water_label_ko']))})</strong>과 "
+            f"<strong>{_e(l_c['name'])}({_e(_short_clock(l_c['timing']['water_label_ko']))})</strong>은 "
+            f"공식 물 마감 시각이 <strong>{sp_txt}시간</strong> 다릅니다."
+        )
+    elif stats["exact_timed_center_count"] == 1 and disc["earliest_center"]:
+        e_c = disc["earliest_center"]
+        hero_sub = (
+            f"AI가 추천한 {_e(region_name_ko)} 검진센터 중 {_e(exam_time_ko)} 기준 1차 공식 시각이 확인된 "
+            f"<strong>{_e(e_c['name'])}</strong>({_e(e_c['timing']['water_label_ko'])})을 유리컵으로 바로 확인하세요."
+        )
+    else:
+        hero_sub = (
+            f"AI가 추천한 {_e(region_name_ko)} 검진센터 답변 {stats['eligible_responses']}건을 분석하고, "
+            f"병원별 공식 안내문에서 확인해야 할 물·약 준비사항을 정리했습니다."
+        )
+
+    # All up to 12 hospital chips directly from live GenRank response entities
+    center_chips = []
+    for c in centers[:12]:
+        is_act = c["slug"] == active["slug"]
+        unv_cls = "" if c["has_numeric_cutoff"] else " unverified"
+        act_cls = " active" if is_act else ""
+        pressed = "true" if is_act else "false"
+        if c["has_numeric_cutoff"] and c["timing"]:
+            chip_label = f"{c['name']} · {_short_clock(c['timing']['water_label_ko'])}"
+        elif c["identity_verified"]:
+            chip_label = f"{c['name']} · 조건형 확인"
+        else:
+            chip_label = f"{c['name']} · 확인 필요"
+        center_chips.append(
+            f'<button type="button" class="chip-btn{act_cls}{unv_cls}" '
+            f'data-center-slug="{_e(c["slug"])}" aria-pressed="{pressed}">{_e(chip_label)}</button>'
+        )
+
+    time_pills = []
+    for t_str in ALLOWED_EXAM_TIMES:
+        hh_i, mm_i = int(t_str.split(":")[0]), int(t_str.split(":")[1])
+        lbl = format_korean_clock(hh_i, mm_i)
+        is_sel = t_str == exam_time_hhmm
+        time_pills.append(
+            f'<button type="button" class="time-pill{" active" if is_sel else ""}" '
+            f'data-exam-time="{t_str}" aria-pressed="{"true" if is_sel else "false"}">{_e(lbl)}</button>'
+        )
+
+    appt_qs = urllib.parse.urlencode({"time": exam_time_hhmm, "date": exam_date_iso})
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
+        {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    )
+    share_card_url = f"{base_url.rstrip('/')}/card?" + urllib.parse.urlencode(
+        {"region": region_slug, "center": active["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    )
+
+    if active["has_numeric_cutoff"] and active["timing"]:
+        tm = active["timing"]
+        fast_h_txt = f"{tm['water_fast_hours']:.1f}".rstrip("0").rstrip(".")
+        readout_main = f"물 마감 · {tm['water_label_ko']}"
+        readout_sub = f"저녁 식사 {tm['dinner_label_ko']} · {active['period_summary']}"
+        badge_html = '<span class="badge-verified">공식 안내문 시각 확인됨</span>'
+        quote_footer = f'1차 출처: <a href="{_e(active["official_url"])}" target="_blank" rel="noopener">{_e(active["official_url"])}</a>'
+        timeline_html = f"""
+        <ul class="timeline-list" id="active-timeline">
+          <li><strong>{_e(tm['dinner_label_ko'])}</strong><span>저녁 식사 마감 — 기름진 음식·술·과식을 피하고 가볍게 마무리</span></li>
+          <li class="is-water"><strong>{_e(tm['water_label_ko'])}</strong><span>마지막 물 한 모금 마감 — 이후 물·껌·사탕·담배 포함 금식 ({fast_h_txt}시간 공복)</span></li>
+          <li><strong>당일 아침</strong><span>복용 중인 약물은 임의 중단·변경 금지, 처방 의료진 및 예약 병원 안내문 기준 확인</span></li>
+          <li><strong>{_e(tm['exam_label_ko'])}</strong><span>검진 예약 ({_e(exam_date_iso)}) — 신분증·문진표·안경 지참 (수면내시경 시 자가운전 금지)</span></li>
+        </ul>
+        """
+        primary_action = f'<a class="btn-primary" id="ics-download-link" href="{_e(ics_href)}">물 마감·예약 캘린더(.ics) 저장</a>'
+        official_btn = f'<a class="btn-outline" id="official-guide-link" href="{_e(active["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 원문 ↗</a>'
+    elif active["identity_verified"]:
+        readout_main = "조건형 안내 · 원문 확인 필요"
+        readout_sub = active["period_summary"] or "개별 검진 종류·예약 시간대에 따라 달라져 숫자를 추정하지 않습니다"
+        badge_html = '<span class="badge-conditional">공식 안내문 확인 · 조건형 지침</span>'
+        quote_footer = f'1차 출처: <a href="{_e(active["official_url"])}" target="_blank" rel="noopener">{_e(active["official_url"])}</a>'
+        timeline_html = f"""
+        <ul class="timeline-list" id="active-timeline">
+          <li class="is-water"><strong>조건형 지침</strong><span>{_e(active['period_summary'])} — 정확한 물 마감 시각은 예약 병원에서 받은 문자·안내문을 확인하세요.</span></li>
+          <li><strong>당일 아침</strong><span>혈압약·당뇨약·인슐린·항혈전제는 임의로 변경하지 말고 처방 의료진과 예약 병원에 확인하세요.</span></li>
+          <li><strong>{_e(exam_time_ko)}</strong><span>검진 예약 ({_e(exam_date_iso)}) — 신분증·문진표 지참, 수면내시경 시 대중교통 이용</span></li>
+        </ul>
+        """
+        primary_action = f'<a class="btn-primary" id="official-guide-link" href="{_e(active["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 직접 확인 ↗</a>'
+        official_btn = f'<a class="btn-outline" id="ics-download-link" href="{_e(ics_href)}">검진 예약 일정(.ics) 저장</a>'
+    else:
+        readout_main = "물 마감 시각 확인 필요"
+        readout_sub = "공식 지침 미등록 기관 — 추정 시각을 표시하지 않습니다"
+        badge_html = '<span class="badge-unverified">공식 안내문 미확인</span>'
+        quote_footer = f'예약 병원 안내문 검색: <a href="{_e(active["official_search_url"])}" target="_blank" rel="noopener">{_e(active["name"])} 유의사항 찾기 ↗</a>'
+        timeline_html = f"""
+        <ul class="timeline-list" id="active-timeline">
+          <li class="is-water"><strong>시각 확인 필요</strong><span>이 기관의 공식 물 마감 시각은 아직 1차 검증 전입니다. 예약 문자·안내문에서 금식 시작 시각을 확인하세요.</span></li>
+          <li><strong>당일 아침</strong><span>혈압약·당뇨약·인슐린·항혈전제는 임의로 변경하지 말고 예약 병원에 확인하세요.</span></li>
+          <li><strong>{_e(exam_time_ko)}</strong><span>검진 예약 ({_e(exam_date_iso)}) — 신분증·문진표 지참, 수면내시경 시 대중교통 이용</span></li>
+        </ul>
+        """
+        primary_action = f'<a class="btn-primary" id="official-guide-link" href="{_e(active["official_search_url"])}" target="_blank" rel="noopener">이 병원 공식 금식 안내문 찾기 ↗</a>'
+        official_btn = f'<a class="btn-outline" id="ics-download-link" href="{_e(ics_href)}">검진 예약 일정(.ics) 저장</a>'
+
+    first_ev_row = next(
+        (r for r in audit["response_audit_rows"] if r.get("eligible") and r.get("evidence_sentence")),
+        None,
+    )
+    excerpt_html = ""
+    if first_ev_row:
+        excerpt_html = f"""
+        <blockquote class="evidence-quote">
+          “{_e(first_ev_row['evidence_sentence'])}”
+          <footer>
+            실제 응답 발췌 · {_e(first_ev_row['model_name'])} · 판정: {_e(first_ev_row['verdict_ko'])} ·
+            <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 질문 원문 ({_e(wk_ko)})</a>
+          </footer>
+        </blockquote>
+        """
+
+    audit_table_rows = _render_audit_table_rows(audit["response_audit_rows"])
+
+    center_rows = []
+    for c in centers:
+        if c["has_numeric_cutoff"] and c["timing"]:
+            cut_str = f"공식 물 마감({exam_time_ko} 기준): {c['timing']['water_label_ko']}"
+            off_link = f'<a href="{_e(c["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문</a>'
+        elif c["identity_verified"]:
+            cut_str = f"조건형 안내: {c['period_summary']}"
+            off_link = f'<a href="{_e(c["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문</a>'
+        else:
+            cut_str = "공식 물 마감: 확인 필요 (미등록)"
+            off_link = f'<a href="{_e(c["official_search_url"])}" target="_blank" rel="noopener">안내문 검색</a>'
+        local_detail_href = f"{c['local_url']}?{appt_qs}"
+        center_rows.append(
+            f"""
+            <li data-compare-slug="{_e(c['slug'])}">
+              <div class="center-main">
+                <a class="center-name" href="{_e(local_detail_href)}">#{c['list_order']} {_e(c['name'])}</a>
+                <span class="center-sub">{_e(cut_str)} · {_e(_mention_summary_text(c))} · {_e(wk_ko)}</span>
+              </div>
+              <div class="center-links">
+                {off_link}
+                <a href="{_e(c['genrank_url'])}" target="_blank" rel="noopener">GenRank 원본</a>
+                <a href="{_e(c['naver_map_url'])}" target="_blank" rel="noopener">지도 길찾기</a>
+              </div>
+            </li>
+            """
+        )
+
+    region_links = _render_region_links(region_slug, is_demo=is_demo)
+    init_slider_min = 1200  # 20:00 preview value
+
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <h1>내일 검진, 물은 언제까지 마실 수 있을까요?</h1>
+        <p class="stage-subline" id="hero-spread-subline">{hero_sub}</p>
+        <div class="meta-stamp">
+          <span>{_e(wk_ko)}</span>
+          <span>·</span>
+          <span>질문: “{_e(audit['question_text'])}”</span>
+          <span>·</span>
+          <span>출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com 원본</a></span>
+        </div>
+      </div>
+
+      <div class="control-bar">
+        <div class="chip-scroller" id="center-chip-bar" role="group" aria-label="AI 추천 검진센터 선택">
+          {''.join(center_chips)}
+        </div>
+        <div class="schedule-row">
+          <div class="time-bar" role="group" aria-label="검진 예약 시각 선택">
+            <span class="bar-label">검진 시각</span>
+            {''.join(time_pills)}
+          </div>
+          <div class="date-bar">
+            <label for="exam-date">검진 날짜</label>
+            <input type="date" id="exam-date" class="date-input" value="{_e(exam_date_iso)}" aria-label="검진 예약 날짜" />
+            <span class="booking-note" id="booking-status-note">{'예약일 설정됨' if exam_date_explicit else '날짜 선택 시 실시간 카운트다운'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass-workspace">
+        <div class="glass-column">
+          <div class="glass-touch-zone" id="glass-touch-zone" title="유리컵 수면을 위아래로 드래그해 시간별 물 허용 여부를 확인하세요">
+            {_render_glass_svg(active)}
+          </div>
+          <p class="glass-hint" id="glass-hint">유리컵 수면을 위아래로 밀어 시간별 마감 경계를 확인하세요</p>
+          <input class="glass-slider" id="glass-scrub-range" type="range" min="{AXIS_START_MIN}" max="{exam_axis_min}" step="15" value="{init_slider_min}" aria-label="검진 전날 오후 6시부터 예약 시각까지 시간 탐색" aria-valuetext="검진 전날 오후 8:00" />
+          <div class="glass-readout">
+            <div class="big-clock" id="glass-big-clock">{_e(readout_main)}</div>
+            <div class="sub-clock" id="glass-sub-clock">{_e(readout_sub)}</div>
+          </div>
+        </div>
+
+        <div class="detail-column">
+          <div class="hospital-header">
+            <h2 id="active-center-name">{_e(active['name'])}</h2>
+            <div class="hospital-badges" id="active-center-badges">
+              {badge_html}
+              <span>·</span>
+              <span>{_e(_mention_summary_text(active))}</span>
+              <span>·</span>
+              <a id="active-genrank-link" href="{_e(active['genrank_url'])}" target="_blank" rel="noopener">GenRank 센터 원본 ↗</a>
+            </div>
+          </div>
+
+          <blockquote class="official-quote" id="active-official-quote">
+            <span id="active-quote-text">{_e(active['official_quote'])}</span>
+            <footer id="active-quote-footer">{quote_footer}</footer>
+          </blockquote>
+
+          {timeline_html}
+
+          <div class="med-box" id="active-med-box">
+            <strong>복용 약물 안전 안내</strong>
+            <span id="active-med-notice">{_e(active['med_notice'])}</span>
+          </div>
+
+          <div class="action-strip" id="active-action-strip">
+            {primary_action}
+            {official_btn}
+            <button type="button" class="btn-outline" id="share-card-btn"
+              data-share-url="{_e(share_card_url)}"
+              data-share-title="{_e(active['name'] + ' 건강검진 물 마감 시간표')}">부모님·가족에게 시간표 공유</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="genrank-evidence" data-source="genrank-v2" data-week="{_e(week_start)}">
+      <div class="section-head">
+        <h2>AI 추천 답변 원문에서 확인된 준비 정보 공백</h2>
+        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com</a></span>
+      </div>
+      <p class="evidence-lead">
+        {_e(region_name_ko)} 검진센터 추천 유효 답변 <strong>{stats['eligible_responses']}건</strong> 중
+        구체적 물 마감 시각을 적은 답변은 <strong>{stats['water_specific_count']}건</strong>
+        (금식 시간만 언급 {stats['fasting_specific_count']}건 · 일반 금식 언급 {stats['generic_count']}건 · 미언급 {stats['none_count']}건),
+        복용 약물 주의를 적은 답변은 <strong>{stats['medication_count']}건</strong>이었습니다.
+      </p>
+      {excerpt_html}
+      <div class="action-strip" style="margin-bottom:12px;">
+        <a class="btn-outline" href="/q/{_q(audit['question_slug'])}">이 질문 전체 AI 답변 판정 보기</a>
+        <a class="btn-outline" href="/evidence/{_q(region_slug)}">집계 기준·원문 대응표 (/evidence)</a>
+        <a class="btn-outline" href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 질문 원본 ↗</a>
+      </div>
+      <details class="evidence-details">
+        <summary>모델별 판정 결과 펼치기 (유효 {stats['eligible_responses']}건 / 제외 {stats['excluded_responses']}건 · 분류 {CLASSIFICATION_VERSION})</summary>
+        <table class="audit-table">
+          <thead>
+            <tr><th>AI 서비스</th><th>금식·물 시각 판정</th><th>약물 주의</th><th class="col-desktop-excerpt">판정 근거 문장</th></tr>
+          </thead>
+          <tbody>{audit_table_rows}</tbody>
+        </table>
+      </details>
+    </section>
+
+    <section class="section" id="hospital-spread">
+      <div class="section-head">
+        <h2>{_e(region_name_ko)} AI 추천 검진센터별 공식 물 마감 비교</h2>
+        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_category_url'])}" target="_blank" rel="noopener">GenRank.com {_e(region_name_ko)} 페이지</a></span>
+      </div>
+      <ul class="center-list" id="hospital-comparison-list">{''.join(center_rows)}</ul>
+    </section>
+
+    <section class="section" id="morning-checklist">
+      <div class="section-head">
+        <h2>전날 밤 · 당일 아침 체크리스트</h2>
+        <span class="section-meta" id="checklist-scope-label">선택한 병원·예약일별로 이 기기에 저장됩니다</span>
+      </div>
+      <ul class="checklist" id="prep-checklist">
+        <li><label><input type="checkbox" data-check-id="guide" /><span>예약 병원에서 받은 문자·안내문의 물 마감 시각을 최우선으로 대조했다</span></label></li>
+        <li><label><input type="checkbox" data-check-id="meds" /><span>복용 중인 혈압약·당뇨약·인슐린·항혈전제 복용 여부를 처방 의료진과 예약 병원에 확인했다</span></label></li>
+        <li><label><input type="checkbox" data-check-id="idcard" /><span>주민등록번호가 기재된 신분증·사전 문진표·안경(렌즈 대신)을 챙겼다</span></label></li>
+        <li><label><input type="checkbox" data-check-id="transit" /><span>수면내시경 예정이라면 당일 자가운전 대신 대중교통·보호자 귀가 계획을 정했다</span></label></li>
+      </ul>
+    </section>
+
+    <section class="section" id="regions">
+      <div class="section-head">
+        <h2>다른 지역 건강검진센터 확인하기</h2>
+        <span class="section-meta">GenRank.com 전국 지역 페이지 연동</span>
+      </div>
+      <div class="region-grid">{region_links}</div>
+    </section>
+    """
+
+    title = (
+        f"마지막 한 모금 — {region_name_ko} 건강검진 물 마감 시계 | 출처: GenRank.com"
+        if is_home
+        else f"{region_name_ko} 건강검진 물 마감 시각 비교 — 마지막 한 모금 | 출처: GenRank.com"
+    )
+    desc = (
+        f"{region_name_ko} AI 추천 건강검진센터 {stats['total_center_count']}곳의 공식 물 마감 시각 대조와 "
+        f"유효 답변 {stats['eligible_responses']}건 원문 검증. {wk_ko}, 출처: GenRank.com."
+    )
+    canon = f"{base_url.rstrip('/')}/" if is_home else f"{base_url.rstrip('/')}/r/{_q(region_slug)}"
+    og_gap = (
+        f"WATER GAP {disc['spread_hours']:.1f}H AT {exam_time_hhmm}".replace(".0H", "H")
+        if disc["has_spread"]
+        else f"CHECKUP {exam_time_hhmm} {region_slug.upper()}"
+    )
+    og_params: dict[str, str] = {
+        "region": region_slug,
+        "gap": og_gap,
+        "lvl": str(_og_water_level_pct(active)),
+    }
+    if week_start:
+        og_params["week"] = f"WEEK {week_start}"
+    og_img = f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params)
+    json_ld: dict[str, Any] = {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": title,
+        "description": desc,
+        "url": canon,
+        "applicationCategory": "HealthApplication",
+        "isBasedOn": audit["genrank_question_url"],
+    }
+    if week_start:
+        json_ld["dateModified"] = week_start
+
+    boot_payload = {
+        "page_type": "region",
+        "region_slug": region_slug,
+        "region_name_ko": region_name_ko,
+        "week_start": week_start,
+        "week_label_ko": wk_ko,
+        "exam_time_hhmm": exam_time_hhmm,
+        "exam_date_iso": exam_date_iso,
+        "exam_date_explicit": exam_date_explicit,
+        "active_slug": active["slug"],
+        "has_explicit_query_center": bool(selected_center_slug),
+        "centers": centers,
+    }
+
+    return _render_shell(
+        title=title,
+        description=desc,
+        canonical_url=canon,
+        og_image_url=og_img,
+        json_ld=json_ld,
+        region_slug=region_slug,
+        week_start=week_start,
+        iso_week=iso_week,
+        body_html=body_html,
+        boot_payload=boot_payload,
+        diag=diag,
+        stats=stats,
+        extra_warn=extra_warn,
+        nav_query=appt_qs,
+    )
+
+
+def render_center_detail_page(
+    *,
+    base_url: str,
+    audit: dict[str, Any],
+    diag: dict[str, Any],
+    center_slug: str,
+) -> str | None:
+    norm = urllib.parse.unquote(center_slug).strip().lower()
+    center = next(
+        (c for c in audit.get("centers", []) if c["slug"].lower() == norm or c["name"].lower() == norm),
+        None,
+    )
+    if center is None:
+        return None
+
+    region_slug = audit["region_slug"]
+    region_name_ko = audit["region_name_ko"]
+    week_start = audit["week_start"]
+    iso_week = audit["iso_week"]
+    wk_ko = _week_label(week_start, iso_week)
+    exam_time_hhmm = audit["exam_time_hhmm"]
+    exam_time_ko = audit["exam_time_ko"]
+    exam_date_iso = audit["exam_date_iso"]
+
+    back_qs = urllib.parse.urlencode({"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso})
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
+        {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    )
+
+    if center["has_numeric_cutoff"] and center["timing"]:
+        tm = center["timing"]
+        summary_line = (
+            f"{exam_date_iso} {exam_time_ko} 검진 기준 공식 물 마감은 {tm['water_label_ko']}, "
+            f"저녁 식사 마감은 {tm['dinner_label_ko']}입니다."
+        )
+        off_link = f'<a class="btn-outline" href="{_e(center["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 원문 ↗</a>'
+        og_gap = f"LAST SIP {tm['water_fast_hours']:.1f}H AT {exam_time_hhmm}".replace(".0H", "H")
+    elif center["identity_verified"]:
+        summary_line = f"{exam_date_iso} {exam_time_ko} 검진 기준: {center['period_summary']}. 정확한 마감 시각은 병원 공식 안내문에서 확인해 주세요."
+        off_link = f'<a class="btn-outline" href="{_e(center["official_url"])}" target="_blank" rel="noopener">병원 공식 안내문 원문 ↗</a>'
+        og_gap = f"CONDITIONAL {exam_time_hhmm}"
+    else:
+        summary_line = "이 검진센터의 공식 물 마감 시각은 아직 1차 검증 전입니다. 확정 시각을 추정하지 않으니 예약 안내문을 직접 확인해 주세요."
+        off_link = f'<a class="btn-outline" href="{_e(center["official_search_url"])}" target="_blank" rel="noopener">병원 공식 안내문 검색 ↗</a>'
+        og_gap = "CHECK OFFICIAL GUIDE"
+
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <div class="meta-stamp" style="margin-top:0;margin-bottom:8px;">
+          <a href="/r/{_q(region_slug)}?{_e(back_qs)}">← {_e(region_name_ko)} 전체 센터 비교로 돌아가기</a>
+        </div>
+        <h1>{_e(center['name'])} — 검진 전 물 마감 시각</h1>
+        <p class="stage-subline">{_e(summary_line)}</p>
+        <div class="meta-stamp">
+          <span>{_e(wk_ko)}</span>
+          <span>·</span>
+          <span>{_e(_mention_summary_text(center))}</span>
+          <span>·</span>
+          <span>출처: <a href="{_e(center['genrank_url'])}" target="_blank" rel="noopener">GenRank.com 센터 원본</a></span>
+        </div>
+      </div>
+
+      <blockquote class="official-quote" style="margin-bottom:18px;">
+        {_e(center['official_quote'])}
+        <footer>{('1차 원문: ' + _e(center['official_url'])) if center['official_url'] else '공식 안내문 직접 확인 필요'}</footer>
+      </blockquote>
+
+      <div class="med-box" style="margin-bottom:20px;">
+        <strong>복용 약물 안전 안내</strong>
+        <span>{_e(center['med_notice'])}</span>
+      </div>
+
+      <div class="action-strip">
+        <a class="btn-primary" href="{_e(ics_href)}">알림 캘린더(.ics) 저장</a>
+        {off_link}
+        <a class="btn-outline" href="{_e(center['naver_map_url'])}" target="_blank" rel="noopener">네이버 지도 길찾기 ↗</a>
+        <a class="btn-outline" href="{_e(center['genrank_url'])}" target="_blank" rel="noopener">GenRank 센터 원본 ↗</a>
+      </div>
+    </section>
+    """
+
+    title = f"{center['name']} 건강검진 물 마감 시각 — 마지막 한 모금 | 출처: GenRank.com"
+    desc = f"{center['name']} ({region_name_ko}) 공식 금식·물 마감 기준 확인. {wk_ko}, 출처: GenRank.com."
+    canon = f"{base_url.rstrip('/')}/e/{_q(region_slug)}/{_q(center['slug'])}"
+    og_params: dict[str, str] = {
+        "region": region_slug,
+        "gap": og_gap,
+        "lvl": str(_og_water_level_pct(center)),
+    }
+    if week_start:
+        og_params["week"] = f"WEEK {week_start}"
+    og_img = f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params)
+    json_ld: dict[str, Any] = {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": title,
+        "description": desc,
+        "url": canon,
+        "isBasedOn": center["genrank_url"],
+    }
+    if week_start:
+        json_ld["dateModified"] = week_start
+    return _render_shell(
+        title=title,
+        description=desc,
+        canonical_url=canon,
+        og_image_url=og_img,
+        json_ld=json_ld,
+        region_slug=region_slug,
+        week_start=week_start,
+        iso_week=iso_week,
+        body_html=body_html,
+        boot_payload={"page_type": "center", "region_slug": region_slug},
+        diag=diag,
+        stats=audit["stats"],
+        nav_query=back_qs,
+    )
+
+
+def render_question_audit_page(
+    *,
+    base_url: str,
+    audit: dict[str, Any],
+    diag: dict[str, Any],
+) -> str:
+    region_slug = audit["region_slug"]
+    region_name_ko = audit["region_name_ko"]
+    week_start = audit["week_start"]
+    iso_week = audit["iso_week"]
+    wk_ko = _week_label(week_start, iso_week)
+    stats = audit["stats"]
+    rows = _render_audit_table_rows(audit["response_audit_rows"])
+
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <div class="meta-stamp" style="margin-top:0;margin-bottom:8px;">
+          <a href="/r/{_q(region_slug)}">← {_e(region_name_ko)} 물 마감 시계로 돌아가기</a>
+        </div>
+        <h1>“{_e(audit['question_text'])}” — AI 답변 원문 검증</h1>
+        <p class="stage-subline">
+          유효 응답 {stats['eligible_responses']}건(제외 {stats['excluded_responses']}건) 중 구체적 물 마감 시각 안내는 {stats['water_specific_count']}건,
+          금식 시간만 언급 {stats['fasting_specific_count']}건, 일반 언급 {stats['generic_count']}건,
+          약물 복용 주의 안내는 {stats['medication_count']}건이었습니다.
+        </p>
+        <div class="meta-stamp">
+          <span>{_e(wk_ko)}</span>
+          <span>·</span>
+          <span>출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com 질문 원본 ↗</a></span>
+        </div>
+      </div>
+
+      <table class="audit-table">
+        <thead><tr><th>AI 서비스</th><th>금식·물 시각 판정</th><th>약물 주의</th><th class="col-desktop-excerpt">판정 근거 문장</th></tr></thead>
+        <tbody>{rows}</tbody>
+      </table>
+
+      <div class="action-strip" style="margin-top:20px;">
+        <a class="btn-primary" href="/r/{_q(region_slug)}">유리컵으로 병원별 마감 시각 비교하기</a>
+        <a class="btn-outline" href="/evidence/{_q(region_slug)}">집계 기준·제외 근거 보기</a>
+        <a class="btn-outline" href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 질문 원본 ↗</a>
+      </div>
+    </section>
+    """
+
+    title = f"{audit['question_text']} — AI 답변 검증 | 마지막 한 모금"
+    desc = f"'{audit['question_text']}' 유효 응답 {stats['eligible_responses']}건의 물·금식·약물 안내 여부 검증. {wk_ko}, 출처: GenRank.com."
+    canon = f"{base_url.rstrip('/')}/q/{_q(audit['question_slug'])}"
+    og_params: dict[str, str] = {
+        "region": region_slug,
+        "gap": f"WATER AUDIT {stats['water_specific_count']}/{stats['eligible_responses']}",
+    }
+    if week_start:
+        og_params["week"] = f"WEEK {week_start}"
+    og_img = f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params)
+    json_ld: dict[str, Any] = {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": title,
+        "description": desc,
+        "url": canon,
+        "isBasedOn": audit["genrank_question_url"],
+    }
+    if week_start:
+        json_ld["dateModified"] = week_start
+    return _render_shell(
+        title=title,
+        description=desc,
+        canonical_url=canon,
+        og_image_url=og_img,
+        json_ld=json_ld,
+        region_slug=region_slug,
+        week_start=week_start,
+        iso_week=iso_week,
+        body_html=body_html,
+        boot_payload={"page_type": "question", "region_slug": region_slug},
+        diag=diag,
+        stats=stats,
+    )
+
+
+def render_evidence_page(
+    *,
+    base_url: str,
+    audit: dict[str, Any],
+    diag: dict[str, Any],
+) -> str:
+    """Transparent third-party verification page (/evidence/{region})."""
+    region_slug = audit["region_slug"]
+    region_name_ko = audit["region_name_ko"]
+    week_start = audit["week_start"]
+    iso_week = audit["iso_week"]
+    wk_ko = _week_label(week_start, iso_week)
+    stats = audit["stats"]
+
+    evidence_json = {
+        "week_start": week_start or None,
+        "iso_week": iso_week or None,
+        "measured_at": audit.get("measured_at") or None,
+        "question_slug": audit["question_slug"],
+        "source_url": audit["genrank_question_url"],
+        "eligible_responses": stats["eligible_responses"],
+        "excluded_responses": stats["excluded_responses"],
+        "water_specific_count": stats["water_specific_count"],
+        "fasting_specific_count": stats["fasting_specific_count"],
+        "generic_count": stats["generic_count"],
+        "none_count": stats["none_count"],
+        "medication_mentioned": stats["medication_count"],
+        "identity_verified_hospitals": stats["identity_verified_count"],
+        "exact_numeric_cutoff_hospitals": stats["exact_timed_center_count"],
+        "water_cutoff_spread_hours": stats["cutoff_spread_hours"],
+        "classification_version": CLASSIFICATION_VERSION,
+        "week_refresh_history": diag.get("week_refresh_history", []),
+    }
+
+    verified_sources = [
+        f'<li><strong>{_e(c["name"])}</strong> ({_e(c["water_rule_type"])}) — {_e(c["period_summary"])} · '
+        f'<a href="{_e(c["official_url"])}" target="_blank" rel="noopener">{_e(c["official_url"])}</a></li>'
+        for c in audit["centers"]
+        if c["identity_verified"]
+    ]
+
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <div class="meta-stamp" style="margin-top:0;margin-bottom:8px;">
+          <a href="/r/{_q(region_slug)}">← {_e(region_name_ko)} 물 마감 시계로 돌아가기</a>
+        </div>
+        <h1>{_e(region_name_ko)} 집계 기준과 검증 근거</h1>
+        <p class="stage-subline">
+          명시적으로 <code>status == "ok"</code>이며 비어 있지 않은 문자열 본문만 유효 분모에 넣고,
+          물 마감 구체 시각 · 일반 금식 시간 · 일반 언급 · 미언급의 4단계로 분리 집계합니다.
+          공식 원문이 조건형이거나 분원이 불일치하는 기관은 숫자 시각을 추정하지 않습니다.
+        </p>
+        <div class="meta-stamp">
+          <span>{_e(wk_ko)}</span>
+          <span>·</span>
+          <span>분류 버전 {CLASSIFICATION_VERSION}</span>
+          <span>·</span>
+          <a href="/api/evidence/{_q(region_slug)}">JSON 원문 보기</a>
+          <span>·</span>
+          <a href="https://github.com/wjsghk7664/genrank-radar/blob/main/api/protocol_audit.py" target="_blank" rel="noopener">집계 코드 (GitHub) ↗</a>
+        </div>
+      </div>
+
+      <pre class="evidence-pre">{_e(json.dumps(evidence_json, ensure_ascii=False, indent=2))}</pre>
+
+      <h2 style="font-family:var(--font-serif);font-size:1.18rem;margin:26px 0 10px;">1차 원문 확인 기관 출처 ({len(verified_sources)}곳 매칭)</h2>
+      <ul class="med-notes">{''.join(verified_sources) if verified_sources else '<li>이 지역 추천 목록 중 1차 검증 레지스트리와 정확히 일치한 병원이 없어 추정 시각을 표시하지 않습니다.</li>'}</ul>
+    </section>
+    """
+
+    title = f"{region_name_ko} 검증 근거 및 집계 기준 — 마지막 한 모금 | 출처: GenRank.com"
+    desc = f"{region_name_ko} 건강검진 AI 답변 유효 {stats['eligible_responses']}건 집계 기준, 제외 사유, 1차 병원 공식 출처 목록. {wk_ko}."
+    canon = f"{base_url.rstrip('/')}/evidence/{_q(region_slug)}"
+    og_params: dict[str, str] = {"region": region_slug, "gap": "EVIDENCE LEDGER"}
+    if week_start:
+        og_params["week"] = f"WEEK {week_start}"
+    og_img = f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params)
+    return _render_shell(
+        title=title,
+        description=desc,
+        canonical_url=canon,
+        og_image_url=og_img,
+        json_ld=None,
+        region_slug=region_slug,
+        week_start=week_start,
+        iso_week=iso_week,
+        body_html=body_html,
+        boot_payload={"page_type": "evidence", "region_slug": region_slug},
+        diag=diag,
+        stats=stats,
+    )
+
+
+def render_personal_share_card(
+    *,
+    base_url: str,
+    audit: dict[str, Any],
+    diag: dict[str, Any],
+    center_slug: str,
+) -> str | None:
+    """Link-accessible personal timetable card (noindex, private, no-store).
+    Returns None if an explicit center_slug is not found (NEVER substitutes another hospital!).
+    """
+    norm = urllib.parse.unquote(center_slug).strip().lower()
+    if norm:
+        center = next(
+            (c for c in audit.get("centers", []) if c["slug"].lower() == norm or c["name"].lower() == norm),
+            None,
+        )
+        if center is None:
+            return None
+    else:
+        center = audit.get("default_center")
+        if center is None:
+            return None
+
+    region_slug = audit["region_slug"]
+    week_start = audit["week_start"]
+    iso_week = audit["iso_week"]
+    wk_ko = _week_label(week_start, iso_week)
+    exam_time_hhmm = audit["exam_time_hhmm"]
+    exam_time_ko = audit["exam_time_ko"]
+    exam_date_iso = audit["exam_date_iso"]
+
+    if center.get("has_numeric_cutoff") and center.get("timing"):
+        tm = center["timing"]
+        headline = f"{center['name']} · 물 마감 {tm['water_label_ko']}"
+        detail = (
+            f"{exam_date_iso} {exam_time_ko} 검진 예약 기준 — "
+            f"저녁 식사는 {tm['dinner_label_ko']}까지, 물은 {tm['water_label_ko']}까지입니다."
+        )
+        off_url = center["official_url"]
+    elif center.get("identity_verified"):
+        headline = f"{center['name']} · 조건형 안내 확인 필요"
+        detail = f"{exam_date_iso} {exam_time_ko} 검진 예약 — {center['period_summary']}."
+        off_url = center["official_url"]
+    else:
+        headline = f"{center['name']} · 물 마감 시각 확인 필요"
+        detail = f"{exam_date_iso} {exam_time_ko} 검진 예약 — 병원에서 받은 문자·안내문의 물 마감 시각을 직접 확인해 주세요."
+        off_url = center["official_search_url"]
+
+    ics_href = "/calendar/last-sip.ics?" + urllib.parse.urlencode(
+        {"region": region_slug, "center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso}
+    )
+    back_qs = urllib.parse.urlencode({"center": center["slug"], "time": exam_time_hhmm, "date": exam_date_iso})
+
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <h1>{_e(headline)}</h1>
+        <p class="stage-subline">{_e(detail)}</p>
+        <div class="meta-stamp">
+          <span>링크를 받은 분만 열람 가능한 공유 카드 (검색 제외)</span>
+          <span>·</span>
+          <span>{_e(wk_ko)}</span>
+          <span>·</span>
+          <span>출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com</a></span>
+        </div>
+      </div>
+      <div class="glass-column" style="max-width:340px;margin:0 auto 20px;">
+        {_render_glass_svg(center)}
+      </div>
+      <div class="med-box" style="margin-bottom:18px;">
+        <strong>복용 약물 안전 안내</strong>
+        <span>{_e(center['med_notice'])}</span>
+      </div>
+      <div class="action-strip">
+        <a class="btn-primary" href="{_e(ics_href)}">캘린더 알림(.ics) 저장</a>
+        <a class="btn-outline" href="{_e(off_url)}" target="_blank" rel="noopener">병원 공식 안내문 확인 ↗</a>
+        <a class="btn-outline" href="/r/{_q(region_slug)}?{_e(back_qs)}">다른 병원과 비교해 보기</a>
+      </div>
+    </section>
+    """
+
+    canon = f"{base_url.rstrip('/')}/r/{_q(region_slug)}"
+    og_params: dict[str, str] = {"region": region_slug, "lvl": str(_og_water_level_pct(center))}
+    if week_start:
+        og_params["week"] = f"WEEK {week_start}"
+    return _render_shell(
+        title=f"{headline} — 마지막 한 모금",
+        description="가족·부모님과 링크로 공유하는 건강검진 전날 물 마감 시간표 카드",
+        canonical_url=canon,
+        og_image_url=f"{base_url.rstrip('/')}/og/glass.png?" + urllib.parse.urlencode(og_params),
+        json_ld=None,
+        region_slug=region_slug,
+        week_start=week_start,
+        iso_week=iso_week,
+        body_html=body_html,
+        boot_payload={"page_type": "card", "region_slug": region_slug},
+        diag=diag,
+        stats=None,
+        nav_query=back_qs,
+        noindex=True,
+    )
+
+
+def render_error_page(
+    *,
+    base_url: str,
+    region_slug: str,
+    heading: str,
+    message: str,
+    diag: dict[str, Any] | None = None,
+) -> str:
+    body_html = f"""
+    <section class="stage-hero">
+      <div class="stage-title-row">
+        <h1>{_e(heading)}</h1>
+        <p class="stage-subline">{_e(message)}</p>
+      </div>
+      <div class="action-strip">
+        <a class="btn-primary" href="/r/{_q(region_slug)}">지역 검진센터 목록으로 이동</a>
+        <a class="btn-outline" href="/">첫 화면으로 이동</a>
+      </div>
+    </section>
+    """
+    return _render_shell(
+        title=f"{heading} — 마지막 한 모금",
+        description=message,
+        canonical_url=f"{base_url.rstrip('/')}/r/{_q(region_slug)}",
+        og_image_url=f"{base_url.rstrip('/')}/og/glass.png?region={_q(region_slug)}",
+        json_ld=None,
+        region_slug=region_slug,
+        week_start="",
+        iso_week="",
+        body_html=body_html,
+        boot_payload={"page_type": "error", "region_slug": region_slug},
+        diag=diag or {"state": "live"},
+        stats=None,
+        noindex=True,
+    )

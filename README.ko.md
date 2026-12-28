@@ -1,40 +1,38 @@
-# 살까 말까 (Salkka-Malkka) — 결제 직전 블라인드 판독기 (GenRank.com API v2)
+# 마지막 한 모금 (The Last Sip) — AI 추천 건강검진센터별 공식 물 마감 시계
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
 **라이브 배포**: https://genrank-radar.onrender.com  
 **데이터 출처**: `출처: GenRank.com` (공식 주간 라이브 API v2)
 
+> **의료 안전 안내**: 예약 병원의 안내문이 우선합니다. 약 복용은 임의로 중단하거나 변경하지 마세요.
+
 ## 어떤 서비스인가요?
 
-**《살까 말까 — 결제 직전 블라인드 판독기》**는 **오늘 밤 쇼핑몰에서 결제 버튼을 누르기 직전**, 블로그 체험단·협찬 후기에 속는 건 아닐지 망설이는 실제 소비자를 위해 만든 결제 전 의사결정 도구입니다.
+**《마지막 한 모금》**은 **내일 건강검진을 앞둔 전날 밤 8시**, *"지금 물 한 모금 마셔도 되나? 몇 시부터 완전 금식이지?"* 고민하는 검진 예정자와 부모님 검진을 챙기는 자녀를 위해 만든 서비스입니다.
 
-단순한 순위 대시보드나 브랜드 리포트 대신, 실시간 **GenRank.com API v2** 주간 데이터를 세 가지 소비자 행동 흐름으로 엮었습니다:
+실시간 **GenRank.com API v2** 지역 건강검진센터 추천 답변(`services-health-checkup--{region}`)을 **국내 주요 병원·검진센터의 1차 공식 유의사항 원문**(`.or.kr`, `.ac.kr`, `.healthcare`, `.org`, `.com`)과 대조해 보니, 실제 준비 행동을 바꾸는 차이가 확인되었습니다:
+- 같은 지역(**강남**), 같은 **오전 9:00 검진** 기준에서도 숫자형 물 마감 기준이 명시된 추천 병원 사이에서 공식 물 마감 시각이 **최대 5시간** 차이 납니다(`KMI 20:00` → `강남세브란스·강북삼성 21:00` → `삼성서울병원 23:00`, 자정 및 10시간 공복 동시 적용 → `서울대병원 강남센터 01:00`, 검진 8시간 전).
+- 반면 실시간 AI 추천 답변은 구체적인 물 마감 시각과 복용 약물 확인 안내를 거의 담지 않습니다.
+- **엄격한 의료 정직성 (`identity_verified`와 `has_numeric_cutoff` 분리)**: 지역·분원·제외 키워드 검증(`allowed_regions` + `exclude_keywords`)으로 타 분원 오매칭(예: 분당서울대병원 → 서울대병원 강남센터)을 차단합니다. 취침 전 같은 조건형 안내, 오후 공식 기준이 없는 병원, 미등록 센터는 **절대 숫자 시각을 추정하지 않고** 공식 안내문 링크만 제공합니다.
 
-1. **브랜드 이름 가림 블라인드 2지선다 대결 (`/`, `/c/{category_key}`)**: 두 실존 제품의 브랜드 이름을 가린 채 6개 AI 추천 격차와 95% Wilson 신뢰구간, 최근 11주 추천 추이, AI가 참고한 후기 출처 비중(블로그·커뮤니티 / 영상 / 쇼핑몰)만 보고 직접 고릅니다. 선택 즉시 실제 브랜드와 숨은 플랫폼 편차가 공개됩니다.
-2. **예산·1일 사용 단가 1분 결제 판정 & 7일 충동구매 보류 흐름 (`/vs/{category_key}/{slug_a}/{slug_b}`, `/calendar/cooling-off.ics`)**: 실시간 GenRank 데이터에 사용자가 입력한 예상 결제 금액(원)·사용 기간(하루 사용 단가)·구매 목적(`내돈내산 가성비` / `선물용` / `오래 쓸 물건`)을 결합해 구체적 판정을 내리고, 화면에서 바로 이어서 실행할 수 있습니다:
-   - 다음 주 월요일 GenRank 새 측정 주에 맞춘 **7일 보류 캘린더(`.ics`) 파일 저장**
-   - 브라우저 **7일 보류함 저장** (다음 측정 주에 다시 열면 저장 당시 순위·추천률 대비 최신 변화를 자동 대조)
-   - 가족·친구에게 보내는 **2지선다 투표 공유 링크** (`navigator.share` 및 클립보드 복사)
-   - 네이버 쇼핑 최저가·유튜브 내돈내산 단점 후기 원클릭 교차 확인
-3. **100% 서버 렌더링(SSR) 카테고리·브랜드·질문별 개별 페이지 (`/c/{key}`, `/e/{key}/{slug}`, `/q/{key}/{question_slug}`)**: 첫 HTML 안에 실시간 GenRank 데이터, 페이지별 `<title>`·`<meta name="description">`·동적 `1200×630` PNG `og:image`(`/og/card.png`)·JSON-LD·`/robots.txt`·`/sitemap.xml`·`측정 주` 표기 및 공식 `GenRank.com` 카테고리(`/ko-kr/c/...`, `/ko-kr/w/.../c/...`)·브랜드(`/ko-kr/e/...`)·질문(`/ko-kr/q/...`)·출처(`/ko-kr/sources`) 딥링크를 모두 포함합니다.
+## 핵심 기능
+
+1. **수면을 직접 미는 '마지막 한 모금' 유리컵 (`/` · `/r/{region}`)**: 손가락·마우스 또는 키보드 슬라이더(`aria-valuetext` 지원)로 유리컵 수면을 위아래로 밀어 저녁 식사 마감·물 마감 경계(정확한 마감선 통과 시 짧은 진동 `navigator.vibrate`)·선택한 검진 날짜와 예약 시각(`08:00`, `09:00`, `10:00`, `13:30`)을 탐색합니다. AI 추천 병원을 바꿀 때마다 병원별 공식 기준에 맞춰 수면과 마감선이 즉시 달라집니다.
+2. **100% 서버 렌더링(SSR) 원문 검증 및 집계 근거 (`/q/{slug}` · `/evidence/{region}` · `/api/evidence/{region}`)**: 명시적으로 `status == "ok"`이며 비어 있지 않은 문자열 본문만 분모에 넣고, 물 마감 구체 시각·금식 시간만 언급·일반 언급·미언급의 4단계로 분리 집계해 판정 근거 문장을 데스크톱과 모바일 모두에서 제공합니다. 추천 횟수나 측정 주가 없을 때 임의 값을 만들어내지 않으며, 모든 데이터 옆에 `GenRank.com` 원본 링크를 연결합니다.
+3. **바로 이어지는 준비 도구 (`/calendar/last-sip.ics` · `/card`)**: RFC 5545 표준 `.ics` 캘린더(UTC `Z` 시각, UTF-8 75옥텟 줄 접기, 검증된 식사·물 마감 존재 및 중복 여부에 따라 1~3개 일정, 15분 전 `VALARM` 포함), 병원·예약일별 로컬 체크리스트, 링크를 가진 가족이 열람할 수 있는 검색 제외(`noindex`, `private, no-store`) 시간표 공유 카드를 제공합니다. 공유된 병원이 목록에 없으면 다른 병원으로 자동 대체하지 않고 HTTP `404`를 반환합니다.
+4. **장애 대응과 단조 주차 캐시 갱신**: 주차 조회 직렬화, 정상 응답 스키마 검증 후 캐시 교체, 고유 임시 파일 원자적 쓰기를 적용하고, API 장애(`429`, `500`, 타임아웃, 손상된 JSON) 시 실제 HTTP `503`과 배너를 표시하며, API 키 미연결 시 강남 오프라인 데모 배너를 명시하고 타 지역 조회를 비활성화합니다.
 
 ## 호출하는 GenRank.com API v2 경로
 
-모든 API 호출은 서버 측에서 `Authorization: Bearer <GENRANK_API_KEY>` 환경변수로만 수행하며 브라우저나 저장소에 키를 노출하지 않습니다:
+모든 API 요청은 서버 환경변수 `Authorization: Bearer <GENRANK_API_KEY>`로만 수행하며 브라우저나 저장소에 키를 노출하지 않습니다:
 
-- `GET /api/v2/runs?language=ko&weeks=4` — 최신 완료 측정 주(`week_start`) 확인 및 **새 주 측정이 올라오면 저장된 캐시를 자동 무효화·재조회**
-- `GET /api/v2/categories?language=ko&limit=200` — 실시간 한국어 쇼핑 카테고리 목록
-- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — 최신 및 전주 브랜드 순위
-- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — 6개 AI 모델별 시행·언급 횟수 기반 Wilson 95% 신뢰구간 계산
-- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — 주간 복합 점수 추이 및 노이즈 플로어 대비 SNR 급등·급락 판정
-- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — 인용 도메인 비중 및 후기 채널 생태계 분류
-- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — 실제 소비자가 묻는 구매 질문 목록
-- `GET /api/v2/questions/{slug}/results?language=ko` — 질문별 개별 페이지(`/q/{key}/{slug}`)의 추천 브랜드 조회
+- `GET /api/v2/runs?language=ko&weeks=4` — 새 측정 주(`week_start`)를 단조 감지하고 응답 검증 완료 후에만 캐시를 교체(장애 시 직전 정상 캐시 유지)
+- `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` — 전국 지역별 건강검진 추천 AI 답변 원문(`response_text`, `status`) 및 추천 센터 조회
 
-## 로컬 실행 및 테스트
+## 로컬 실행 및 자동화 회귀 테스트
 
-외부 파이썬 패키지 의존성 없이 Python 3.10+ 표준 라이브러리만으로 실행됩니다:
+외부 파이썬 패키지 없이 **Python 3.10+** 표준 라이브러리만으로 실행됩니다:
 
 ```bash
 export GENRANK_API_KEY="발급받은_GenRank_API_v2_키"
@@ -42,7 +40,7 @@ python server.py
 # 브라우저에서 http://127.0.0.1:8787 열기
 ```
 
-자동화 테스트 실행(통계·블라인드 대결·`.ics` 캘린더·PNG OG·주차 변경 캐시 갱신·SSR/SEO 경로·보안 점검):
+자동화 회귀 테스트 실행(분원 오매칭 차단·오전/오후 및 `13:30` 일치·만료 공유 링크 대체 금지·KST 자정/연도 경계·정직한 분모 및 임의 횟수 금지·`429`/`500`/타임아웃/빈 배열/손상 JSON 장애 재현·동시 주차 갱신 역행 방지·RFC 5545 UTF-8 줄 접기·PNG OG·Python 3.10 문법·SSR/SEO 검수):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -50,5 +48,5 @@ python -m unittest discover -s tests -v
 
 ## 출처 및 라이선스
 
-- 데이터 출처: **출처: GenRank.com** (https://www.genrank.com)
+- 데이터 출처: **출처: GenRank.com** (https://www.genrank.com/ko-kr/c/services-health-checkup)
 - MIT License.

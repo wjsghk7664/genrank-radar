@@ -1,40 +1,38 @@
-# Salkka-Malkka (살까 말까) — Pre-Checkout Blind Decision Tool on GenRank.com API v2
+# The Last Sip (`마지막 한 모금`) — Health Checkup Water-Cutoff Clock on GenRank.com API v2
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
 **Live Deployment**: https://genrank-radar.onrender.com  
 **Data Attribution**: `출처: GenRank.com` (official weekly live API v2)
 
+> **Medical Safety Notice**: Always follow your reserved hospital's official instructions first. Never stop or change prescribed medications on your own.
+
 ## What It Is
 
-**Salkka-Malkka (`살까 말까 — 결제 직전 블라인드 판독기`)** is built for a concrete everyday moment: **right before clicking Pay at an online store tonight**, when a shopper wonders whether glowing reviews are sponsored hype or backed by consistent evidence.
+**The Last Sip (`마지막 한 모금`)** is built for a specific, anxious moment: **8 PM the night before a scheduled health checkup**, when a patient (or adult child helping their parents) asks *"Until what exact hour can I still take a sip of water before tomorrow's checkup?"*
 
-Instead of a passive ranking table or B2B dashboard, it turns live **GenRank.com API v2** weekly telemetry into three interactive consumer workflows:
+Cross-matching live **GenRank.com API v2** regional health-checkup AI recommendations (`services-health-checkup--{region}`) against **first-party official hospital precaution pages** (`.or.kr`, `.ac.kr`, `.healthcare`, `.org`, `.com`) revealed a concrete gap that changes real preparation behavior:
+- Even within the **same district (Gangnam)** for the **same 09:00 AM checkup**, verified numeric water cutoffs among GenRank-recommended hospitals span **5 hours** (`KMI 20:00` → `Gangnam Severance / KBSMC 21:00` → `Samsung Medical Center 23:00` under its `min(24:00, exam-10h)` rule → `SNUH Gangnam Center 01:00`, 8h prior).
+- Across live AI recommendation answers, exact water cutoffs and medication confirmation notes are rarely stated.
+- **Strict Medical Honesty (`identity_verified` vs. `has_numeric_cutoff`)**: Branch- and region-scoped matching (`allowed_regions` + `exclude_keywords`) prevents cross-branch misattribution (e.g., Bundang SNUH is never matched to SNUH Gangnam). Conditional instructions (e.g., *"until bedtime"*, or afternoon exams without an explicit official PM cutoff) and unverified centers **never display guessed numeric times**—they link directly to official hospital instructions instead.
 
-1. **Brand-Hidden Blind 2-Choice Challenge (`/`, `/c/{category_key}`)**: Compares two real products with their brand names hidden—showing only cross-AI recommendation spreads with 95% Wilson confidence intervals, 11-week trajectory momentum, and citation ecosystem mix (blogs/communities vs. video reviews vs. shopping malls). Picking a card immediately reveals the hidden brand, any surprising platform skew, and direct shopping/review verification links.
-2. **1-Minute Pre-Checkout Verdict & 7-Day Cooling-Off Workflow (`/vs/{category_key}/{slug_a}/{slug_b}`, `/calendar/cooling-off.ics`)**: Combines live GenRank data with the shopper's actual price (KRW), usage horizon (daily cost-per-use), and purchase goal (`value`, `gift`, `longterm`). From the result, the user can immediately:
-   - Download a standard RFC 5545 **7-day cooling-off calendar reminder (`.ics`)** synced to next Monday's GenRank weekly release.
-   - Save the pair into the local **7-Day Hold Basket**, which automatically compares rank and recommendation deltas when reopened in the next measurement week.
-   - Share a dedicated 2-choice friend/partner voting URL via Web Share API (`navigator.share`) or clipboard.
-   - Cross-check Naver Shopping lowest prices and YouTube un-sponsored downside reviews in one click.
-3. **100% Server-Side Rendered (SSR) Category, Brand & Question Pages (`/c/{key}`, `/e/{key}/{slug}`, `/q/{key}/{question_slug}`)**: Every page renders full live GenRank data in the initial HTML with per-page `<title>`, `<meta name="description">`, pure-stdlib `1200×630` PNG `og:image` (`/og/card.png`), JSON-LD, `/robots.txt`, `/sitemap.xml`, explicit measurement week (`측정 주`), and direct deep links to official `GenRank.com` category (`/ko-kr/c/...`, `/ko-kr/w/.../c/...`), brand (`/ko-kr/e/...`), question (`/ko-kr/q/...`), and source (`/ko-kr/sources`) pages.
+## Key Features
+
+1. **Tactile Draggable Water Glass (`/` · `/r/{region}`)**: Drag the water surface up or down (touch, mouse, or accessible keyboard range slider with `aria-valuetext`) to scrub tonight's timeline from `18:00` through dinner cutoff, last-sip cutoff (with subtle haptic vibration `navigator.vibrate` at the exact cutoff pixel), and the selected exam date and time (`08:00`, `09:00`, `10:00`, `13:30`). Switching between AI-recommended hospitals visibly shifts the cutoff line.
+2. **100% SSR Empirical Evidence & Reproducible Ledger (`/q/{slug}` · `/evidence/{region}` · `/api/evidence/{region}`)**: Counts only explicit `status == "ok"` responses with non-empty text, separates answers into 4 buckets (`water_specific`, `fasting_specific`, `generic`, `none`) with the matched evidence sentence visible on both desktop and mobile, never fabricates mention counts or missing `week_start` dates, and links directly to official `GenRank.com` pages.
+3. **Actionable Prep Tools (`/calendar/last-sip.ics` · `/card`)**: Downloads an RFC 5545 compliant `.ics` calendar (UTC `Z` timestamps, UTF-8 75-octet line folding, 1 to 3 events depending on whether verified numeric dinner/water cutoffs exist and differ, with 15-min `VALARM`), persists an appointment-scoped morning checklist locally, and generates a `noindex` / `private, no-store` **link-accessible shareable timetable card** for parents or family (returning HTTP `404` if a shared hospital is no longer in the regional list rather than silently swapping another hospital).
+4. **Resilience & Monotonic Week-Change Cache**: Serialized week detection, response-schema validation before replacing valid cached snapshots, unique temp-file atomic writes, and explicit UI banners plus proper HTTP status codes (`503` on upstream outages, `404` on missing routes/centers, `400` on invalid time/date parameters, and an explicit offline Gangnam-only demo banner when `GENRANK_API_KEY` is absent).
 
 ## GenRank.com API v2 Endpoints Used
 
-All upstream calls run strictly server-side with `Authorization: Bearer <GENRANK_API_KEY>` (never exposed to client browsers or committed to source):
+All upstream calls run strictly server-side using `Authorization: Bearer <GENRANK_API_KEY>` (never exposed to browsers or source code):
 
-- `GET /api/v2/runs?language=ko&weeks=4` — Checks the latest completed measurement `week_start`; whenever a new weekly run appears, cached category and question entries are automatically invalidated and refreshed.
-- `GET /api/v2/categories?language=ko&limit=200` — Live Korean shopping categories (filtering out empty top-level umbrella nodes).
-- `GET /api/v2/categories/{key}/rankings?language=ko&limit=25` — Current & previous weekly brand ranks.
-- `GET /api/v2/categories/{key}/matrix?language=ko&limit=20` — Per-AI-model trials & mentions used to compute exact Wilson 95% confidence intervals.
-- `GET /api/v2/categories/{key}/history?language=ko&weeks=12&top=20` — Weekly composite score trajectories for noise-floor SNR shock detection.
-- `GET /api/v2/categories/{key}/citations?language=ko&limit=25&urls=3` — Cited web domain shares and citation ecosystem classification.
-- `GET /api/v2/categories/{key}/questions?language=ko&limit=15` — Real consumer shopping questions linking to `genrank.com/ko-kr/q/{slug}`.
-- `GET /api/v2/questions/{slug}/results?language=ko` — Per-question recommended entities on individual `/q/{key}/{slug}` pages.
+- `GET /api/v2/runs?language=ko&weeks=4` — Monotonically detects newly published weekly measurements (`week_start`) and refreshes caches only after validating incoming payloads, keeping prior valid data for stale fallback.
+- `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` — Retrieves live AI responses (`response_text`, `status`) and recommended regional checkup centers across Korean regions.
 
-## Run Locally & Run Tests
+## Run Locally & Run Automated Regression Tests
 
-Zero third-party Python dependencies (Python 3.10+ standard library only):
+Zero external Python dependencies (**Python 3.10+** standard library only):
 
 ```bash
 export GENRANK_API_KEY="your_genrank_api_v2_key"
@@ -42,7 +40,7 @@ python server.py
 # Open http://127.0.0.1:8787
 ```
 
-Run the full automated test suite (analytics, blind-buy engine, `.ics` calendar, PNG OG generator, week-change cache invalidation, SSR/SEO routes, and secret-leak checks):
+Run the automated test suite (strict branch matching, AM/PM & 13:30 consistency, no silent center fallback, KST midnight/year boundaries, honest denominator & zero fabricated mentions, `429`/`500`/timeout/empty/bad-JSON fault injection, concurrent monotonic week cache, RFC 5545 UTF-8 ICS folding, PNG OG card, Python 3.10 syntax check, and SSR/SEO checks):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -50,5 +48,5 @@ python -m unittest discover -s tests -v
 
 ## License & Attribution
 
-- Data source: **출처: GenRank.com** (https://www.genrank.com)
-- Open-source MIT License.
+- Data source: **출처: GenRank.com** (https://www.genrank.com/ko-kr/c/services-health-checkup)
+- MIT License.
