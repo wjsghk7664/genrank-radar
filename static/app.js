@@ -466,8 +466,21 @@
      View 01: Tufte Cross-LLM Error-Bar Divergence Matrix
      ------------------------------------------------------------------------- */
   function renderDivergenceView(rows) {
+    const platforms = state.meta?.platforms || [];
+    const legendEl = $("#divergence-legend");
+    if (legendEl && platforms.length) {
+      legendEl.innerHTML =
+        platforms
+          .map(
+            (p) =>
+              `<span class="legend-item"><i class="dot-plat" style="background:${getPlatColor(p.id)};"></i>${escHtml(p.label)}</span>`
+          )
+          .join("") +
+        `<span class="legend-item"><i class="dot-plat plat-gap"></i>비중첩 격차</span>`;
+    }
+
     const well = $("#divergence-chart-well");
-    const rowH = 54;
+    const rowH = Math.max(54, 18 + platforms.length * 7);
     const padL = 178;
     const padR = 72;
     const padT = 26;
@@ -475,18 +488,34 @@
     const width = 760;
     const plotW = width - padL - padR;
     const height = padT + rows.length * rowH + padB;
-    const xOf = (score) => padL + (Math.max(0, Math.min(100, score)) / 100) * plotW;
 
-    const ticks = [0, 25, 50, 75, 100]
+    const maxCiHigh = rows.reduce((mx, d) => {
+      const m = (d.entries || []).reduce((a, e) => Math.max(a, Number(e.ci_high || 0)), 0);
+      return Math.max(mx, m);
+    }, 0);
+    const xMax =
+      maxCiHigh <= 12 ? 15 :
+      maxCiHigh <= 22 ? 25 :
+      maxCiHigh <= 45 ? 50 :
+      maxCiHigh <= 75 ? 80 : 100;
+    const xOf = (score) => padL + (Math.max(0, Math.min(xMax, score)) / xMax) * plotW;
+
+    const tickVals = [0, xMax * 0.25, xMax * 0.5, xMax * 0.75, xMax];
+    const ticks = tickVals
       .map(
-        (v) => `
-      <line x1="${xOf(v).toFixed(1)}" y1="${padT - 6}" x2="${xOf(v).toFixed(1)}" y2="${height - padB}" stroke="var(--hairline)" stroke-dasharray="${v === 50 ? "3 3" : "none"}" />
-      <text x="${xOf(v).toFixed(1)}" y="${padT - 11}" text-anchor="middle" fill="var(--ink-3)" font-family="var(--font-mono)" font-size="10">${v}</text>
+        (v, ti) => `
+      <line x1="${xOf(v).toFixed(1)}" y1="${padT - 6}" x2="${xOf(v).toFixed(1)}" y2="${height - padB}" stroke="var(--hairline)" stroke-dasharray="${ti === 2 ? "3 3" : "none"}" />
+      <text x="${xOf(v).toFixed(1)}" y="${padT - 11}" text-anchor="middle" fill="var(--ink-3)" font-family="var(--font-mono)" font-size="10">${Number.isInteger(v) ? v : v.toFixed(1)}%</text>
     `
       )
       .join("");
 
-    const offsets = { chatgpt: -12, claude: -4, gemini: 4, naver_ai: 12 };
+    const offsets = {};
+    const nPlat = Math.max(1, platforms.length);
+    const spanY = Math.min(34, (nPlat - 1) * 6.5);
+    platforms.forEach((p, idx) => {
+      offsets[p.id] = nPlat === 1 ? 0 : -spanY / 2 + (idx / (nPlat - 1)) * spanY;
+    });
     const svgRows = rows
       .map((d, idx) => {
         const cy = padT + idx * rowH + rowH / 2;
@@ -580,8 +609,12 @@
       const plotH = height - padT - padB;
 
       const vals = hist.flatMap((h) => [h.score - h.ci_half, h.score + h.ci_half]);
-      const minY = Math.max(0, Math.floor((Math.min(...vals) - 4) / 5) * 5);
-      const maxY = Math.min(100, Math.ceil((Math.max(...vals) + 4) / 5) * 5);
+      const rawMin = Math.min(...vals);
+      const rawMax = Math.max(...vals);
+      const span = Math.max(10, rawMax - rawMin);
+      const pad = span * 0.12;
+      const minY = Math.max(0, Math.floor(rawMin - pad));
+      const maxY = rawMax <= 100 ? Math.min(100, Math.ceil((rawMax + 4) / 5) * 5) : Math.ceil(rawMax + pad);
       const xOf = (i) => padL + (i / (hist.length - 1)) * plotW;
       const yOf = (v) => padT + (1 - (v - minY) / Math.max(1, maxY - minY)) * plotH;
 
@@ -617,7 +650,7 @@
       well.innerHTML = `
         <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="6-week score trajectory with 95% CI ribbon">
           <text x="${padL}" y="14" fill="var(--ink-2)" font-family="var(--font-mono)" font-size="11" font-weight="600">
-            ${escHtml(activeBrand.brand_name)} · 6-WEEK COMPOSITE SCORE + 95% CI BAND (NOISE FLOOR ±${activeBrand.noise_floor.toFixed(2)} pt · SNR ${activeBrand.snr.toFixed(2)}x)
+            ${escHtml(activeBrand.brand_name)} · ${hist.length}-WEEK COMPOSITE SCORE + 95% CI BAND (NOISE FLOOR ±${activeBrand.noise_floor.toFixed(2)} pt · SNR ${activeBrand.snr.toFixed(2)}x)
           </text>
           <line x1="${padL}" y1="${padT}" x2="${width - padR}" y2="${padT}" stroke="var(--hairline)" />
           <line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="var(--hairline)" />
@@ -708,7 +741,7 @@
 
     const flows = [];
     srcPositions.forEach((s) => {
-      const weights = s.platform_weights || {};
+      const weights = s.platform_weights || s.by_platform || {};
       platPositions.forEach((p) => {
         const w = Number(weights[p.id] || 0);
         if (w < 3) return;
@@ -746,19 +779,26 @@
 
     well.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Source domain to AI platform citation flow graph">${flows.join("")}${leftNodes}${rightNodes}</svg>`;
 
+    const theadRow = $("#citation-thead-row");
+    if (theadRow) {
+      theadRow.innerHTML =
+        `<th>CITATION DOMAIN</th><th>TYPE</th><th class="num">SHARE %</th>` +
+        platforms.map((p) => `<th class="num" title="${escHtml(p.label)}">${escHtml(p.short)}</th>`).join("");
+    }
+
     const tbody = $("#citation-tbody");
     tbody.innerHTML = sources
       .map((s) => {
-        const w = s.platform_weights || {};
+        const w = s.platform_weights || s.by_platform || {};
+        const platCells = platforms
+          .map((p) => `<td class="num">${Number(w[p.id] || 0).toFixed(1)}%</td>`)
+          .join("");
         return `
           <tr>
             <td class="atelier-tabular" style="font-weight:600;">${escHtml(s.domain)}</td>
-            <td><span class="status-pill">${escHtml(s.source_type || "web")}</span></td>
+            <td><span class="status-pill">${escHtml(s.source_type || s.category_type || "web")}</span></td>
             <td class="num" style="font-weight:600;">${Number(s.share_pct || 0).toFixed(1)}%</td>
-            <td class="num">${Number(w.chatgpt || 0).toFixed(1)}%</td>
-            <td class="num">${Number(w.claude || 0).toFixed(1)}%</td>
-            <td class="num">${Number(w.gemini || 0).toFixed(1)}%</td>
-            <td class="num">${Number(w.naver_ai || 0).toFixed(1)}%</td>
+            ${platCells}
           </tr>
         `;
       })
@@ -902,19 +942,27 @@
     $("#detail-snr").textContent = `${mom.snr.toFixed(2)}x`;
     $("#detail-hhi").textContent = `${cit.hhi || 0}`;
 
+    const maxEntry = Math.max(
+      ...div.entries.map((e) => Math.max(e.score, (cat.platform_benchmarks[e.platform_id] || {}).median || 0)),
+      1
+    );
+    const barMax = maxEntry <= 12 ? 15 : maxEntry <= 22 ? 25 : maxEntry <= 45 ? 50 : maxEntry <= 75 ? 80 : 100;
+
     $("#detail-platform-bars").innerHTML = div.entries
       .map((e) => {
-        const bm = cat.platform_benchmarks[e.platform_id] || { median: 50 };
+        const bm = cat.platform_benchmarks[e.platform_id] || { median: 0 };
         const col = getPlatColor(e.platform_id);
+        const scorePct = Math.min(100, (e.score / barMax) * 100);
+        const medPct = Math.min(100, (bm.median / barMax) * 100);
         return `
           <div class="pbar-row">
             <div class="pbar-meta">
               <span>${escHtml(e.platform_label)}</span>
-              <span class="atelier-tabular">${e.score.toFixed(1)} <span style="color:var(--ink-3)">[CI ${e.ci_low.toFixed(1)}–${e.ci_high.toFixed(1)} · Med ${bm.median.toFixed(1)}]</span></span>
+              <span class="atelier-tabular">${e.score.toFixed(1)}% <span style="color:var(--ink-3)">[CI ${e.ci_low.toFixed(1)}–${e.ci_high.toFixed(1)} · Med ${bm.median.toFixed(1)}]</span></span>
             </div>
             <div class="pbar-track">
-              <div class="pbar-fill" style="width:${Math.min(100, e.score)}%; background:${col};"></div>
-              <div class="pbar-median-tick" style="left:${Math.min(100, bm.median)}%;" title="Category Median: ${bm.median.toFixed(1)}"></div>
+              <div class="pbar-fill" style="width:${scorePct.toFixed(1)}%; background:${col};"></div>
+              <div class="pbar-median-tick" style="left:${medPct.toFixed(1)}%;" title="Category Median: ${bm.median.toFixed(1)}%"></div>
             </div>
           </div>
         `;
@@ -940,7 +988,7 @@
       );
     } else {
       parts.push(
-        `4개 AI 플랫폼 간 점수 분포가 95% 신뢰구간 범위 내에서 비교적 균형(격차 ${div.spread.toFixed(1)}pt)을 유지하고 있습니다.`
+        `${div.entries.length || (state.meta?.platforms || []).length}개 AI 플랫폼 간 점수 분포가 95% 신뢰구간 범위 내에서 비교적 균형(격차 ${div.spread.toFixed(1)}pt)을 유지하고 있습니다.`
       );
     }
     if (mom.status === "BREAKOUT") {

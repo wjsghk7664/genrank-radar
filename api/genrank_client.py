@@ -178,20 +178,25 @@ class GenRankClient:
 
         req = urllib.request.Request(url, headers=self._build_headers(api_key, cached_etag), method="GET")
         timeout = float(self.config.get("timeout_seconds", 15))
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw_body = resp.read().decode("utf-8", errors="replace")
-                data = json.loads(raw_body)
-                etag = resp.headers.get("ETag")
-                with self._cache_lock:
-                    self._cache[url] = {"ts": time.monotonic(), "etag": etag, "data": data}
-                return data
-        except urllib.error.HTTPError as exc:
-            if exc.code == 304 and cached_data is not None:
-                with self._cache_lock:
-                    self._cache[url]["ts"] = time.monotonic()
-                return cached_data
-            raise
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw_body = resp.read().decode("utf-8", errors="replace")
+                    data = json.loads(raw_body)
+                    etag = resp.headers.get("ETag")
+                    with self._cache_lock:
+                        self._cache[url] = {"ts": time.monotonic(), "etag": etag, "data": data}
+                    return data
+            except urllib.error.HTTPError as exc:
+                if exc.code == 304 and cached_data is not None:
+                    with self._cache_lock:
+                        self._cache[url]["ts"] = time.monotonic()
+                    return cached_data
+                if exc.code == 503 and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                raise
+        raise RuntimeError(f"Failed to fetch {url}")
 
     def probe_live_endpoint(
         self,
@@ -369,8 +374,10 @@ class GenRankClient:
             citations_list.append(
                 {
                     "domain": str(d.get("domain", "")),
+                    "source_type": str(d.get("type", "other")),
                     "category_type": str(d.get("type", "other")),
                     "share_pct": share_pct,
+                    "platform_weights": by_plat,
                     "by_platform": by_plat,
                 }
             )
@@ -437,14 +444,32 @@ class GenRankClient:
                 }
 
             avg_half = round(sum(ci_halves) / len(ci_halves), 2) if ci_halves else 2.8
+            rel_halves = [
+                ((ps["ci_high"] - ps["ci_low"]) / (2.0 * max(ps["score"], 1.0)))
+                for ps in platform_scores.values()
+                if ps["score"] > 0
+            ]
+            avg_rel_half = (
+                max(0.06, min(0.25, sum(rel_halves) / len(rel_halves)))
+                if rel_halves
+                else 0.12
+            )
             weekly = hist_by_id.get(eid, [])
             if weekly:
-                weekly = [{**pt, "ci_half": avg_half} for pt in weekly]
+                max_wk_score = max(float(pt.get("score") or 0.0) for pt in weekly)
+                if max_wk_score > 100.0:
+                    weekly = [
+                        {**pt, "ci_half": max(round(float(pt["score"]) * avg_rel_half, 2), 1.0)}
+                        for pt in weekly
+                    ]
+                else:
+                    weekly = [{**pt, "ci_half": avg_half} for pt in weekly]
             elif r_info.get("score") is not None:
                 rs = float(r_info["score"])
                 sp = round(rs * 100.0 if 0.0 <= rs <= 1.0 else rs, 1)
+                eff_half = max(round(sp * avg_rel_half, 2), 1.0) if sp > 100.0 else avg_half
                 wk = str(rankings_resp.get("week_start") or "latest")
-                weekly = [{"week": wk, "score": sp, "ci_half": avg_half, "rank": cur_rank}]
+                weekly = [{"week": wk, "score": sp, "ci_half": eff_half, "rank": cur_rank}]
 
             brands.append(
                 {
@@ -529,6 +554,11 @@ class GenRankClient:
         ]
         if not raw_cats:
             raise ValueError("Live /api/v2/categories returned no populated categories.")
+
+        # Level-0 umbrella roots return empty /matrix cells; prefer level >= 1 populated categories
+        sub_cats = [c for c in raw_cats if int(c.get("level") or 0) >= 1]
+        if sub_cats:
+            raw_cats = sub_cats
 
         # Prefer categories with rich questions/brands
         raw_cats.sort(key=lambda c: (int(c.get("questions") or 0), int(c.get("brands") or 0)), reverse=True)

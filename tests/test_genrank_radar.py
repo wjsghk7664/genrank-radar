@@ -232,6 +232,58 @@ class ClientAndSecurityTests(unittest.TestCase):
         self.assertTrue(alpha["significant_divergence"])
         self.assertGreater(alpha["ci_gap"], 20.0)
         self.assertGreater(analysis["citations"]["hhi"], 5000)
+        self.assertIn("platform_weights", analysis["citations"]["sources"][0])
+        self.assertIn("source_type", analysis["citations"]["sources"][0])
+
+    def test_v2_filters_level0_roots_and_avoids_undefined_fields(self) -> None:
+        empty_div = analyze_brand_divergence(
+            {"id": "b0", "name": "Empty", "domain": "empty-slug", "rank": 1, "prev_rank": 2, "platform_scores": {}},
+            [{"id": "m1", "label": "M1", "short": "M1"}],
+        )
+        self.assertEqual(empty_div["rank"], 1)
+        self.assertEqual(empty_div["domain"], "empty-slug")
+
+        def fake_fetcher(url: str, headers: dict[str, str]) -> dict:
+            if "/categories?" in url:
+                return {
+                    "categories": [
+                        {"key": "products", "name_ko": "제품", "name_en": "Products", "level": 0, "questions": 1290, "brands": 20},
+                        {"key": "products-fashion", "name_ko": "패션", "name_en": "Fashion", "level": 1, "questions": 211, "brands": 20},
+                    ]
+                }
+            if "/products-fashion/rankings" in url:
+                return {"week_start": "2026-12-27", "rankings": [{"id": "e1", "slug": "b1", "name": "브랜드1", "rank": 1, "score": 1500.0, "previous_rank": 1}]}
+            if "/products-fashion/matrix" in url:
+                return {
+                    "surfaces": [
+                        {"model_id": "openai/gpt-6-luna", "name": "GPT-6 Luna", "role": "scored", "weight": 0.5},
+                        {"model_id": "google/gemini-3.5-flash-lite", "name": "Gemini", "role": "scored", "weight": 0.5},
+                    ],
+                    "rows": [{"id": "e1", "slug": "b1", "name": "브랜드1", "rank": 1, "cells": [
+                        {"model_id": "openai/gpt-6-luna", "trials": 200, "mentions": 16},
+                        {"model_id": "google/gemini-3.5-flash-lite", "trials": 200, "mentions": 40},
+                    ]}],
+                }
+            if "/products-fashion/history" in url:
+                return {
+                    "weeks": [{"week_start": "2026-12-20"}, {"week_start": "2026-12-27"}],
+                    "points": [
+                        {"week_start": "2026-12-20", "entity_id": "e1", "rank": 1, "score": 1400.0},
+                        {"week_start": "2026-12-27", "entity_id": "e1", "rank": 1, "score": 1500.0},
+                    ],
+                }
+            if "/products-fashion/citations" in url:
+                return {"domains": [{"domain": "blog.naver.com", "type": "social", "responses": 50, "by_model": [{"model_id": "openai/gpt-6-luna", "responses": 50}]}]}
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        client = GenRankClient(api_key="grk_test_lvl", fetcher=fake_fetcher)
+        ds, diag = client.get_dataset(prefer_live=True)
+        self.assertEqual(diag["mode"], "LIVE_API")
+        self.assertEqual(ds["categories"][0]["id"], "products-fashion")
+        analysis = analyze_category(ds["categories"][0], ds["meta"]["platforms"])
+        self.assertTrue(analysis["divergences"][0]["significant_divergence"])
+        # Unbounded score noise floor scales proportionally (realistic SNR, not 100x+ artifact)
+        self.assertLess(analysis["momenta"][0]["snr"], 5.0)
 
     def test_no_hidden_prompt_injection_or_hardcoded_keys(self) -> None:
         forbidden_phrases = [
