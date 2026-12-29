@@ -983,6 +983,32 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
             if td is not None:
                 td.cleanup()
 
+    def test_v5_editorial_redesign_seo_links_and_retention(self) -> None:
+        """v5: Verify Editorial Paper UI (zero blue gradient), clean excerpts, saved pass, PNG card, and per-row GenRank links."""
+        from api.last_sip_pages import _clean_excerpt_text
+
+        self.assertEqual(
+            _clean_excerpt_text("**서울대 강남센터** — [안내](https://example.com) 추천"),
+            "서울대 강남센터 — 안내 추천",
+        )
+        c_home, _, b_home = self._get("/")
+        self.assertEqual(c_home, 200)
+        html_home = b_home.decode("utf-8")
+        self.assertNotIn("water-grad", html_home)
+        self.assertNotIn("linearGradient", html_home)
+        self.assertIn('id="saved-pass-bar"', html_home)
+        self.assertIn('id="save-pass-btn"', html_home)
+        self.assertIn('id="notify-cutoff-btn"', html_home)
+        self.assertIn('id="download-card-png-btn"', html_home)
+        self.assertIn('id="hospital-search-input"', html_home)
+        self.assertIn("GenRank 원본 ↗", html_home)
+
+        for route in ("/nationwide", "/q/services-health-checkup--seoul-gangnam", "/m/claude-haiku-5-5"):
+            code, _, body = self._get(route)
+            self.assertEqual(code, 200)
+            self.assertIn("GenRank", body.decode("utf-8"), f"Missing GenRank link on {route}")
+            self.assertIn("https://www.genrank.com/", body.decode("utf-8"), f"Missing clickable GenRank URL on {route}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

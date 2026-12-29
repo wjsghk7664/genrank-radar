@@ -94,23 +94,23 @@ def render_glass_og_png(
     week_label: str = "WEEK 2026-12-27",
     water_level_pct: float = 62.0,
 ) -> bytes:
-    """Render a 1200x630 nocturnal glass PNG for Open Graph social sharing."""
+    """Render a 1200x630 archival-paper editorial prescription PNG for Open Graph sharing."""
     w, h = 1200, 630
-    night = (14, 20, 27)
-    card = (21, 30, 40)
-    rule = (42, 58, 76)
-    bone = (238, 242, 245)
-    muted = (152, 169, 184)
-    water = (74, 179, 200)
-    water_top = (122, 209, 226)
-    amber = (227, 154, 60)
+    paper = (246, 242, 234)
+    sheet = (252, 251, 248)
+    ink = (24, 23, 21)
+    rule = (196, 189, 174)
+    muted = (92, 86, 76)
+    water = (31, 111, 126)
+    water_top = (18, 82, 95)
+    vermilion = (184, 56, 32)
 
-    buf = bytearray(bytes(night) * (w * h))
-    _fill_rect(buf, w, h, 44, 40, w - 44, h - 40, card)
-    _fill_rect(buf, w, h, 44, 40, w - 44, 42, rule)
-    _fill_rect(buf, w, h, 44, h - 42, w - 44, h - 40, rule)
-    _fill_rect(buf, w, h, 44, 40, 46, h - 40, rule)
-    _fill_rect(buf, w, h, w - 46, 40, w - 44, h - 40, rule)
+    buf = bytearray(bytes(paper) * (w * h))
+    _fill_rect(buf, w, h, 44, 40, w - 44, h - 40, sheet)
+    _fill_rect(buf, w, h, 44, 40, w - 44, 46, ink)
+    _fill_rect(buf, w, h, 44, h - 42, w - 44, h - 40, ink)
+    _fill_rect(buf, w, h, 44, 40, 46, h - 40, ink)
+    _fill_rect(buf, w, h, w - 46, 40, w - 44, h - 40, ink)
 
     # Left typography block
     s_reg = "".join(c for c in region_code if ord(c) < 128)[:24] or "KOREA"
@@ -119,30 +119,27 @@ def render_glass_og_png(
     s_wk = "".join(c for c in week_label if ord(c) < 128)[:22] or "WEEK LIVE"
 
     _draw_text(buf, w, h, 96, 98, f"GENRANK CHECKUP | {s_reg}", 3, water)
-    _draw_text(buf, w, h, 96, 164, s_head, 9, bone)
-    _draw_text(buf, w, h, 96, 260, s_gap, 4, amber)
+    _draw_text(buf, w, h, 96, 164, s_head, 9, ink)
+    _draw_text(buf, w, h, 96, 260, s_gap, 4, vermilion)
     _fill_rect(buf, w, h, 96, 326, 760, 328, rule)
     _draw_text(buf, w, h, 96, 360, "OFFICIAL HOSPITAL PROTOCOL VS AI", 3, muted)
-    _draw_text(buf, w, h, 96, 406, "DRAG GLASS TO CHECK LAST WATER TIME", 3, muted)
+    _draw_text(buf, w, h, 96, 406, "CHECKUP EVE PRESCRIPTION CLOCK", 3, muted)
     _fill_rect(buf, w, h, 96, 496, 760, 498, rule)
     _draw_text(buf, w, h, 96, 520, f"SOURCE: GENRANK.COM  |  {s_wk}", 3, muted)
 
-    # Right tactile water glass illustration
+    # Right tactile editorial glass illustration
     gx0, gy0, gx1, gy1 = 860, 128, 1086, 496
-    # Outer glass walls
-    _fill_rect(buf, w, h, gx0, gy0, gx0 + 6, gy1, bone)
-    _fill_rect(buf, w, h, gx1 - 6, gy0, gx1, gy1, bone)
-    _fill_rect(buf, w, h, gx0, gy1 - 8, gx1, gy1, bone)
-    # Water fill proportional to water_level_pct
+    _fill_rect(buf, w, h, gx0, gy0, gx0 + 6, gy1, ink)
+    _fill_rect(buf, w, h, gx1 - 6, gy0, gx1, gy1, ink)
+    _fill_rect(buf, w, h, gx0, gy1 - 8, gx1, gy1, ink)
     lvl = max(12.0, min(88.0, float(water_level_pct)))
     inner_h = (gy1 - 12) - (gy0 + 18)
     fill_h = int(inner_h * (lvl / 100.0))
     wy0 = (gy1 - 12) - fill_h
     _fill_rect(buf, w, h, gx0 + 12, wy0, gx1 - 12, gy1 - 12, water)
-    _fill_rect(buf, w, h, gx0 + 12, wy0, gx1 - 12, wy0 + 8, water_top)
-    # Amber cutoff tick line inside glass
+    _fill_rect(buf, w, h, gx0 + 12, wy0, gx1 - 12, wy0 + 6, water_top)
     cut_y = gy0 + int(inner_h * 0.42)
-    _fill_rect(buf, w, h, gx0 - 16, cut_y, gx1 + 16, cut_y + 4, amber)
+    _fill_rect(buf, w, h, gx0 - 16, cut_y, gx1 + 16, cut_y + 4, vermilion)
 
     stride = w * 3
     raw_rows = bytearray()
