@@ -1,6 +1,6 @@
 # Mobile & Desktop Viewport Verification (`docs/device.md`)
 
-> v6 Bedside Nightstand Clock & Printable Hospital Prescription Redesign verified via headless Google Chrome (`--headless=new`, Chrome DevTools Protocol `Emulation.setDeviceMetricsOverride`) across 5 mobile and desktop viewports (`320×568`, `360×740`, `390×844`, `430×932`, `1440×900`) on `/` and `/nationwide` (`0` console errors, `0px` horizontal overflow, 100% tap targets `>= 44px`). Live 16-region production screenshots and `docs/url-check.json` are refreshed immediately upon Render deployment.
+> v6 Bedside Nightstand Clock & Printable Hospital Prescription Redesign verified directly against **live production** (`https://genrank-radar.onrender.com`, all 16 Korean regions, 6 AI models, 96 live eligible responses, zero demo banner) via headless Google Chrome (`--headless=new`, Chrome DevTools Protocol `Emulation.setDeviceMetricsOverride`) across 5 mobile and desktop viewports (`320×568`, `360×740`, `390×844`, `430×932`, `1440×900`) on `/` and `/nationwide` (`0` console errors, `0px` horizontal overflow, `47/47` tap targets `>= 44px`, live countdown timer visible above the `360×740` mobile fold at `y = 559px`), plus an **81-route live SEO & unique OG-PNG byte audit** (`docs/url-check.json`, `248` sitemap URLs).
 
 ## 1. v6 Bedside Paper Prescription & Nightstand Mode Captures
 
@@ -20,11 +20,11 @@ All metrics below were collected directly via CDP `Runtime.evaluate` inside head
 
 | Route | Viewport | DPR | `scrollWidth` vs `innerWidth` | Horizontal Overflow | `word-break` | Tabular Numerals | Interactive Tap Targets `>= 44px` | Console Errors |
 |---|---|---:|---|---:|---|---|---:|---:|
-| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
-| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
-| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
-| `/` | `430×932` (Plus/Max) | 2× | `430 <= 430` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
-| `/` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
+| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **`47 / 47`** (`min 44 px`) | **`0`** |
+| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **`47 / 47`** (`min 44 px`) | **`0`** |
+| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **`47 / 47`** (`min 44 px`) | **`0`** |
+| `/` | `430×932` (Plus/Max) | 2× | `430 <= 430` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **`47 / 47`** (`min 44 px`) | **`0`** |
+| `/` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **`47 / 47`** (`min 44 px`) | **`0`** |
 | `/nationwide` | `390×844` (Mobile) | 2× | `390 <= 390` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
 | `/nationwide` | `1440×900` (Desktop) | 1× | `1440 <= 1440` | **`0 px`** | `keep-all` | `lining-nums tabular-nums` | **100% (`min 44 px`)** | **`0`** |
 

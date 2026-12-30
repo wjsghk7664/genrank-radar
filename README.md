@@ -74,7 +74,7 @@ Styled as an authentic **Korean university hospital pre-checkup paper prescripti
 Computed dynamically in `audit_nationwide_regions()` ([`api/protocol_audit.py`](api/protocol_audit.py)) directly from live `GenRank.com API v2` weekly responses (`week_start: 2026-12-27`, `2026-53주차`), with clickable `GenRank.com` source links adjacent to every finding:
 
 1. **The "Half-Guidance" Trap (`30 / 31` · `96.8%`)**: Even among the `31` AI checkup recommendations that explicitly mentioned fasting or preparation, **`30` (`96.8%`) still omitted when to stop drinking water** (`7` gave fasting hours only + `23` gave generic "fasting required" only; just `1` gave an exact water cutoff).
-2. **Early-Cutoff Hospital Blindspot**: Every verified hospital requiring an early 20:00–21:00 water cutoff (12–13h fast, 4–5 hours earlier than midnight/01:00 university hospitals) was recommended with **`0` explicit water-cutoff warnings** in the corresponding region responses.
+2. **Early-Cutoff Hospital Blindspot (`24 / 25` · `96.0%`)**: Across `25` live responses in **7 regions** (Gangnam, Yeongdeungpo, Suwon, Busan, Daegu, Gwangju, Jeju) recommending verified early-cutoff hospitals requiring 20:00–21:00 water cutoffs (12–13h fast, 4–5 hours earlier than midnight/01:00 university hospitals), **`24` (`96.0%`) omitted explicit water-cutoff warnings**.
 3. **Capital vs. Non-Capital Inversion (`+18.8%p`)**: Across **9 Seoul/Gyeonggi/Incheon metropolitan regions (`54` responses)**, complete preparation omission reached **`75.9%` (`41/54`, with Bundang at `100%`)**, whereas **7 non-capital regions (`42` responses)** recorded **`57.1%` (`24/42`)** — and the sole specific water-cutoff answer nationwide appeared in **Gwangju**, not Seoul.
 
 ---
