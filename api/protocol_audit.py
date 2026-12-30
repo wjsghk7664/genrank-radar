@@ -695,6 +695,15 @@ def audit_nationwide_regions(
     unique_center_urls: list[dict[str, str]] = []
     seen_center_urls: set[str] = set()
 
+    # Live cross-tabulated clinical discovery accumulators (zero hardcoding)
+    early_cutoff_rec_responses = 0
+    early_cutoff_blindspot_responses = 0
+    early_cutoff_regions: list[str] = []
+    capital_elig = capital_none = capital_regions = 0
+    noncapital_elig = noncapital_none = noncapital_regions = 0
+    full_omission_regions: list[str] = []
+    water_found_regions: list[str] = []
+
     for rslug, rko, a in per_region_audits:
         st = a["stats"]
         if week_start and a["week_start"] != week_start:
@@ -717,6 +726,29 @@ def audit_nationwide_regions(
         tot_gen += st["generic_count"]
         tot_none += st["none_count"]
         tot_med += st["medication_count"]
+
+        is_capital = rslug.startswith("seoul-") or rslug.startswith("gg-") or rslug == "incheon"
+        if is_capital:
+            capital_regions += 1
+            capital_elig += st["eligible_responses"]
+            capital_none += st["none_count"]
+        else:
+            noncapital_regions += 1
+            noncapital_elig += st["eligible_responses"]
+            noncapital_none += st["none_count"]
+
+        if st["eligible_responses"] > 0 and st["none_count"] == st["eligible_responses"]:
+            full_omission_regions.append(rko)
+        if st["water_specific_count"] > 0:
+            water_found_regions.append(rko)
+
+        early_verified_names = {
+            c["name"]
+            for c in a["centers"]
+            if c.get("has_numeric_cutoff")
+            and c.get("timing")
+            and int(c["timing"]["water_axis_min"]) <= 21 * 60
+        }
 
         region_summaries.append(
             {
@@ -756,6 +788,13 @@ def audit_nationwide_regions(
         for row in a["response_audit_rows"]:
             if not row.get("eligible"):
                 continue
+            mentioned_list = row.get("mentioned_centers") or []
+            if early_verified_names and any(m in early_verified_names for m in mentioned_list):
+                early_cutoff_rec_responses += 1
+                if row["verdict_code"] != "water_specific":
+                    early_cutoff_blindspot_responses += 1
+                if rko not in early_cutoff_regions:
+                    early_cutoff_regions.append(rko)
             mslug = row.get("model_slug") or slugify_model_name(row["model_name"])
             b = model_buckets.setdefault(
                 mslug,
@@ -806,6 +845,47 @@ def audit_nationwide_regions(
         model_scoreboard.append(b)
 
     denom = max(1, tot_elig)
+    prep_mentioned_count = tot_water + tot_fast + tot_gen
+    half_trap_count = tot_fast + tot_gen
+    half_trap_pct = round((half_trap_count / max(1, prep_mentioned_count)) * 100.0, 1) if prep_mentioned_count > 0 else 0.0
+    cap_none_pct = round((capital_none / max(1, capital_elig)) * 100.0, 1) if capital_elig > 0 else 0.0
+    noncap_none_pct = round((noncapital_none / max(1, noncapital_elig)) * 100.0, 1) if noncapital_elig > 0 else 0.0
+    cap_gap_pp = round(cap_none_pct - noncap_none_pct, 1)
+    early_blind_pct = (
+        round((early_cutoff_blindspot_responses / max(1, early_cutoff_rec_responses)) * 100.0, 1)
+        if early_cutoff_rec_responses > 0
+        else 0.0
+    )
+
+    clinical_discoveries = {
+        "half_guidance_trap": {
+            "prep_mentioned_count": prep_mentioned_count,
+            "omitted_water_count": half_trap_count,
+            "fasting_only_count": tot_fast,
+            "generic_only_count": tot_gen,
+            "omitted_water_pct": half_trap_pct,
+        },
+        "early_cutoff_blindspot": {
+            "recommended_responses": early_cutoff_rec_responses,
+            "blindspot_responses": early_cutoff_blindspot_responses,
+            "blindspot_pct": early_blind_pct,
+            "regions": early_cutoff_regions,
+        },
+        "capital_inversion": {
+            "capital_regions": capital_regions,
+            "capital_eligible": capital_elig,
+            "capital_none": capital_none,
+            "capital_none_pct": cap_none_pct,
+            "noncapital_regions": noncapital_regions,
+            "noncapital_eligible": noncapital_elig,
+            "noncapital_none": noncapital_none,
+            "noncapital_none_pct": noncap_none_pct,
+            "gap_pp": cap_gap_pp,
+            "full_omission_regions": full_omission_regions,
+            "water_found_regions": water_found_regions,
+        },
+    }
+
     return {
         "week_start": week_start,
         "iso_week": week_start_to_iso_label(week_start),
@@ -829,6 +909,7 @@ def audit_nationwide_regions(
             "max_cutoff_spread_hours": max((r["cutoff_spread_hours"] for r in region_summaries), default=0.0),
             "max_ai_model_spread_hours": max((r["ai_model_spread_hours"] for r in region_summaries), default=0.0),
         },
+        "clinical_discoveries": clinical_discoveries,
         "model_scoreboard": model_scoreboard,
         "region_summaries": region_summaries,
         "unique_center_urls": unique_center_urls,

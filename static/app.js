@@ -17,6 +17,7 @@
   const AXIS_START_MIN = 1080; // Previous day 18:00
   const BOOKING_KEY_PREFIX = "last_sip_booking_v2:";
   const CHECKLIST_KEY_PREFIX = "last_sip_checklist_v2:";
+  const HYDRATION_KEY_PREFIX = "last_sip_hydration_v1:";
 
   function readBoot() {
     const el = document.getElementById("boot-data");
@@ -386,8 +387,158 @@
     const clearPassBtn = document.getElementById("clear-pass-btn");
     const notifyCutoffBtn = document.getElementById("notify-cutoff-btn");
     const hospitalSearchInput = document.getElementById("hospital-search-input");
+    const liveTimerPill = document.getElementById("live-bedside-timer");
+    const liveTimerLabel = document.getElementById("live-timer-label");
+    const liveTimerClock = document.getElementById("live-timer-clock");
+    const bedsideModeBtn = document.getElementById("bedside-mode-btn");
+    const bedsideOverlay = document.getElementById("bedside-overlay");
+    const bedsideCloseBtn = document.getElementById("bedside-close-btn");
+    const bedsideTitle = document.getElementById("bedside-title");
+    const bedsideStatusText = document.getElementById("bedside-status-text");
+    const bedsideCountdown = document.getElementById("bedside-countdown");
+    const bedsideBarFill = document.getElementById("bedside-bar-fill");
+    const bedsideGuardMsg = document.getElementById("bedside-guard-msg");
+    const bedsideCupBtn = document.getElementById("bedside-cup-btn");
+    const bedsideCupStat = document.getElementById("bedside-cup-stat");
+    const hydrationLogStatus = document.getElementById("hydration-log-status");
+    const logCupBtn = document.getElementById("log-cup-btn");
+    const resetCupBtn = document.getElementById("reset-cup-btn");
+    const largePrintToggle = document.getElementById("large-print-toggle");
     let hasSavedPass = restoredBooking;
     let notifyTimerIds = [];
+
+    function hydrationStorageKey() {
+      return HYDRATION_KEY_PREFIX + boot.region_slug + ":" + activeSlug + ":" + examDateIso;
+    }
+
+    function readHydrationLog() {
+      const obj = safeReadStorageObject(hydrationStorageKey());
+      return {
+        cups: Number(obj.cups) > 0 ? Math.min(20, Math.floor(Number(obj.cups))) : 0,
+        lastTime: typeof obj.lastTime === "string" ? obj.lastTime : "",
+      };
+    }
+
+    function updateHydrationUi(pastCutoffNow) {
+      const h = readHydrationLog();
+      const ml = h.cups * 150;
+      const tail = h.lastTime ? " · 마지막 " + h.lastTime : "";
+      const txt = pastCutoffNow
+        ? "금수 시작됨 (오늘 기록 " + h.cups + "컵 · " + ml + "mL" + tail + ")"
+        : "오늘 밤 마신 물 기록: " + h.cups + "컵 (" + ml + "mL" + tail + ")";
+      if (hydrationLogStatus) hydrationLogStatus.textContent = txt;
+      if (bedsideCupStat) bedsideCupStat.textContent = txt;
+      if (logCupBtn) {
+        logCupBtn.disabled = Boolean(pastCutoffNow);
+        logCupBtn.textContent = pastCutoffNow ? "금수 시작 (음용 금지)" : "+150mL 한 컵 기록";
+      }
+      if (bedsideCupBtn) {
+        bedsideCupBtn.disabled = Boolean(pastCutoffNow);
+        bedsideCupBtn.textContent = pastCutoffNow ? "금수 시작 · 물 마시기 금지" : "+150mL 지금 한 컵 기록";
+      }
+    }
+
+    function recordHydrationCup() {
+      const c = getActiveCenter();
+      const res = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
+      let pastNow = false;
+      if (res.hasNumeric && res.timing) {
+        const cutMs = kstAxisToUtcMs(examDateIso, res.timing.water_axis_min);
+        if (cutMs && Date.now() >= cutMs) pastNow = true;
+      }
+      if (pastNow) {
+        updateHydrationUi(true);
+        return;
+      }
+      const cur = readHydrationLog();
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      safeWriteStorageObject(hydrationStorageKey(), {
+        cups: cur.cups + 1,
+        lastTime: hh + ":" + mm,
+      });
+      if (soundEnabled) playWaterTone("sip");
+      vibrateBrief(16);
+      updateHydrationUi(false);
+      updateSavedPassBar();
+    }
+
+    function updateLiveBedsideClock() {
+      const c = getActiveCenter();
+      const res = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
+      const t = parseHhmm(examTimeHhmm);
+      const examAxisMin = 1440 + t.h * 60 + t.m;
+      if (bedsideTitle) bedsideTitle.textContent = c.name + " (" + examDateIso + " " + formatKoreanClock(t.h, t.m) + ")";
+
+      if (!res.hasNumeric || !res.timing) {
+        const msg = res.ruleType === "colonoscopy" ? "대장내시경 별도 안내 확인" : "공식 안내문 시각 확인 필요";
+        if (liveTimerPill) liveTimerPill.classList.add("is-fasting");
+        if (liveTimerLabel) liveTimerLabel.textContent = msg;
+        if (liveTimerClock) liveTimerClock.textContent = "원문 확인";
+        if (bedsideStatusText) bedsideStatusText.textContent = msg;
+        if (bedsideCountdown) bedsideCountdown.textContent = "공식 안내 확인";
+        if (bedsideBarFill) bedsideBarFill.style.width = "0%";
+        if (bedsideGuardMsg) bedsideGuardMsg.textContent = "예약 병원에서 받은 문자·공식 안내문의 금식 시각을 반드시 먼저 확인해 주세요.";
+        updateHydrationUi(false);
+        return;
+      }
+
+      const tm = res.timing;
+      const cutMs = kstAxisToUtcMs(examDateIso, tm.water_axis_min);
+      const startMs = kstAxisToUtcMs(examDateIso, AXIS_START_MIN);
+      const examMs = kstAxisToUtcMs(examDateIso, examAxisMin);
+      const nowMs = Date.now();
+      let pastNow = false;
+
+      if (cutMs && examMs && nowMs >= examMs) {
+        pastNow = true;
+        if (liveTimerPill) liveTimerPill.classList.add("is-fasting");
+        if (liveTimerLabel) liveTimerLabel.textContent = "검진 예약 시각 경과";
+        if (liveTimerClock) liveTimerClock.textContent = examDateIso;
+        if (bedsideStatusText) bedsideStatusText.textContent = "예약 시각이 경과했습니다";
+        if (bedsideCountdown) bedsideCountdown.textContent = "00:00:00";
+        if (bedsideBarFill) bedsideBarFill.style.width = "0%";
+      } else if (cutMs && nowMs >= cutMs) {
+        pastNow = true;
+        const examRemSec = examMs ? Math.max(0, Math.floor((examMs - nowMs) / 1000)) : 0;
+        const eh = String(Math.floor(examRemSec / 3600)).padStart(2, "0");
+        const em = String(Math.floor((examRemSec % 3600) / 60)).padStart(2, "0");
+        const es = String(examRemSec % 60).padStart(2, "0");
+        if (liveTimerPill) liveTimerPill.classList.add("is-fasting");
+        if (liveTimerLabel) liveTimerLabel.textContent = "금수 시작됨 · 물·껌·사탕 금지";
+        if (liveTimerClock) liveTimerClock.textContent = "검진 -" + eh + ":" + em + ":" + es;
+        if (bedsideStatusText) bedsideStatusText.textContent = "지금부터 물 마시면 안 됩니다 (" + shortClock(tm.water_label_ko) + " 마감)";
+        if (bedsideCountdown) bedsideCountdown.textContent = "금수 중 · -" + eh + ":" + em + ":" + es;
+        if (bedsideBarFill) bedsideBarFill.style.width = "0%";
+        if (bedsideGuardMsg) bedsideGuardMsg.textContent = "공식 물 마감 시각이 지났습니다. 잠결에 물컵을 들지 마시고, 복용 약물은 처방 의료진과 예약 병원 안내문을 따르세요.";
+      } else if (cutMs) {
+        const remSec = Math.max(0, Math.floor((cutMs - nowMs) / 1000));
+        const days = Math.floor(remSec / 86400);
+        const remH = Math.floor((remSec % 86400) / 3600);
+        const remM = Math.floor((remSec % 3600) / 60);
+        const remS = remSec % 60;
+        const hhmmss = String(remH).padStart(2, "0") + ":" + String(remM).padStart(2, "0") + ":" + String(remS).padStart(2, "0");
+        if (liveTimerPill) liveTimerPill.classList.remove("is-fasting");
+        if (days > 0) {
+          if (liveTimerLabel) liveTimerLabel.textContent = "D-" + days + " · " + shortClock(tm.water_label_ko) + " 마감까지";
+          if (liveTimerClock) liveTimerClock.textContent = days + "일 " + hhmmss;
+          if (bedsideCountdown) bedsideCountdown.textContent = "D-" + days + "  " + hhmmss;
+        } else {
+          if (liveTimerLabel) liveTimerLabel.textContent = "오늘 밤 " + shortClock(tm.water_label_ko) + " 물 마감까지";
+          if (liveTimerClock) liveTimerClock.textContent = hhmmss;
+          if (bedsideCountdown) bedsideCountdown.textContent = hhmmss;
+        }
+        if (bedsideStatusText) bedsideStatusText.textContent = "공식 물 마감 · " + tm.water_label_ko + " (" + formatHoursClean(tm.water_fast_hours) + "시간 공복)";
+        if (bedsideBarFill) {
+          const totalSpan = Math.max(1, cutMs - (startMs || (cutMs - 6 * 3600000)));
+          const pct = Math.max(4, Math.min(100, Math.round(((cutMs - nowMs) / totalSpan) * 100)));
+          bedsideBarFill.style.width = pct + "%";
+        }
+        if (bedsideGuardMsg) bedsideGuardMsg.textContent = "마감 시각 전까지만 물을 나누어 드시고, 마감 후에는 입 헹구기만 하세요. 예약 병원의 안내문이 최우선입니다.";
+      }
+      updateHydrationUi(pastNow);
+    }
 
     if (dateInput && examDateIso) {
       dateInput.value = examDateIso;
@@ -437,11 +588,13 @@
           savedPassTitle.textContent = "내 검진표 저장됨 · " + dTag + c.name + " (" + examDateIso + " " + formatKoreanClock(t.h, t.m) + ")";
         }
         if (savedPassSummary) {
+          const h = readHydrationLog();
+          const hydroTxt = " · 오늘 수분 " + h.cups + "컵(" + (h.cups * 150) + "mL)";
           const driftTxt =
             savedWeekStart && boot.week_start && savedWeekStart !== boot.week_start
               ? " · GenRank 주차 갱신(" + savedWeekStart + " → " + boot.week_start + ")"
               : " · 재방문 시 자동 복원";
-          savedPassSummary.textContent = "준비 체크리스트 " + doneCnt + "/" + totalCnt + " 완료" + driftTxt;
+          savedPassSummary.textContent = "체크리스트 " + doneCnt + "/" + totalCnt + hydroTxt + driftTxt;
         }
         if (savePassBtn) savePassBtn.textContent = "현재 설정으로 갱신";
         if (clearPassBtn) clearPassBtn.style.display = "";
@@ -460,109 +613,114 @@
 
     function downloadPrescriptionPng(center, res) {
       try {
+        const isLarge = Boolean(largePrintToggle && largePrintToggle.checked);
         const canvas = document.createElement("canvas");
         canvas.width = 1080;
         canvas.height = 1350;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        // Archival cotton paper background + editorial print border
+        // Archival cotton paper background + Korean hospital pharmacy envelope print border
         ctx.fillStyle = "#F6F2EA";
         ctx.fillRect(0, 0, 1080, 1350);
         ctx.fillStyle = "#FCFBF8";
-        ctx.fillRect(54, 54, 972, 1242);
+        ctx.fillRect(48, 48, 984, 1254);
         ctx.strokeStyle = "#181715";
-        ctx.lineWidth = 4;
-        ctx.strokeRect(54, 54, 972, 1242);
+        ctx.lineWidth = isLarge ? 5 : 4;
+        ctx.strokeRect(48, 48, 984, 1254);
         ctx.fillStyle = "#181715";
-        ctx.fillRect(54, 54, 972, 14);
+        ctx.fillRect(48, 48, 984, 16);
 
         const t = parseHhmm(examTimeHhmm);
         const timeKo = formatKoreanClock(t.h, t.m);
         ctx.fillStyle = "#1F6F7E";
-        ctx.font = "700 26px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("마지막 한 모금  |  검진 전날 금식 처방표", 104, 136);
+        ctx.font = "700 " + (isLarge ? "30" : "26") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillText(
+          isLarge ? "검진 전날 금식 처방 봉투  |  부모님·가족 큰글씨용" : "마지막 한 모금  |  검진 전날 금식 처방표",
+          96,
+          132
+        );
 
         ctx.fillStyle = "#181715";
-        ctx.font = "700 44px 'Noto Serif KR', 'Batang', serif";
+        ctx.font = "700 " + (isLarge ? "48" : "44") + "px 'Noto Serif KR', 'Batang', serif";
         const nameTxt = String(center.name || "예약 검진센터");
-        ctx.fillText(nameTxt.slice(0, 22), 104, 214);
-        if (nameTxt.length > 22) {
-          ctx.fillText(nameTxt.slice(22, 44), 104, 268);
+        ctx.fillText(nameTxt.slice(0, 20), 96, 212);
+        if (nameTxt.length > 20) {
+          ctx.fillText(nameTxt.slice(20, 42), 96, 268);
         }
 
         ctx.fillStyle = "#49453E";
-        ctx.font = "600 28px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("검진 예약: " + examDateIso + "  " + timeKo, 104, 326);
+        ctx.font = "700 " + (isLarge ? "32" : "28") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillText("검진 예약: " + examDateIso + "  " + timeKo, 96, 330);
 
         ctx.strokeStyle = "#D6CFC1";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(104, 360);
-        ctx.lineTo(976, 360);
+        ctx.moveTo(96, 362);
+        ctx.lineTo(984, 362);
         ctx.stroke();
 
         // Highlight vermilion cutoff block
         ctx.fillStyle = "#FBECE8";
-        ctx.fillRect(104, 396, 872, 220);
+        ctx.fillRect(96, 392, 888, 246);
         ctx.fillStyle = "#B83820";
-        ctx.fillRect(104, 396, 12, 220);
-        ctx.font = "700 26px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("공식 마지막 물 한 모금 마감", 142, 452);
+        ctx.fillRect(96, 392, 14, 246);
+        ctx.font = "700 " + (isLarge ? "30" : "26") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillText("마지막 물 한 모금 마감 시각", 136, 448);
 
         ctx.fillStyle = "#181715";
-        ctx.font = "700 64px 'Noto Serif KR', 'Batang', serif";
+        ctx.font = "700 " + (isLarge ? "78" : "64") + "px 'Noto Serif KR', 'Batang', serif";
         const mainCutoff =
           res.hasNumeric && res.timing
             ? shortClock(res.timing.water_label_ko)
             : res.ruleType === "colonoscopy"
             ? "대장내시경 별도 안내"
-            : "공식 안내문 확인 필요";
-        ctx.fillText(mainCutoff, 142, 542);
+            : "공식 안내문 확인";
+        ctx.fillText(mainCutoff, 136, 548);
 
         ctx.fillStyle = "#49453E";
-        ctx.font = "500 25px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.font = "600 " + (isLarge ? "28" : "25") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
         const subLine =
           res.hasNumeric && res.timing
-            ? "저녁 식사 마감: " + res.timing.dinner_label_ko + " (" + formatHoursClean(res.timing.water_fast_hours) + "시간 공복)"
-            : "예약 병원에서 받은 문자·안내문 시각을 최우선으로 따르세요";
-        ctx.fillText(subLine.slice(0, 42), 142, 592);
+            ? "저녁 식사: " + shortClock(res.timing.dinner_label_ko) + "까지 · " + formatHoursClean(res.timing.water_fast_hours) + "시간 공복"
+            : "예약 병원에서 받은 문자·안내문 시각이 최우선입니다";
+        ctx.fillText(subLine.slice(0, 38), 136, 608);
 
         // Checklist rows
         const rows = [
-          "1. 물 마감 이후에는 물·껌·사탕·담배 모두 금지",
-          "2. 혈압약·당뇨약·인슐린·항혈전제는 임의 중단 금지",
-          "3. 신분증·사전 문진표·안경(렌즈 대신) 준비",
-          "4. 수면내시경 시 당일 자가운전 금지 (대중교통 이용)"
+          "1. 마감 이후 물·껌·사탕·담배 모두 금지",
+          "2. 혈압약·당뇨약·항혈전제 임의 중단 금지",
+          "3. 신분증·문진표·안경(렌즈 대신) 챙기기",
+          "4. 수면내시경 당일 자가운전 금지 (대중교통)"
         ];
         ctx.fillStyle = "#181715";
-        ctx.font = "700 28px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("전날 밤 · 당일 아침 필수 확인", 104, 692);
+        ctx.font = "700 " + (isLarge ? "32" : "28") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillText("전날 밤 · 당일 아침 꼭 확인할 것", 96, 712);
 
-        ctx.font = "500 26px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillStyle = "#49453E";
+        ctx.font = "600 " + (isLarge ? "30" : "26") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillStyle = "#181715";
         rows.forEach(function (line, idx) {
-          const y = 752 + idx * 66;
-          ctx.fillText(line, 104, y);
+          const y = 776 + idx * 72;
+          ctx.fillText(line, 96, y);
           ctx.strokeStyle = "#E4DEC9";
           ctx.beginPath();
-          ctx.moveTo(104, y + 22);
-          ctx.lineTo(976, y + 22);
+          ctx.moveTo(96, y + 24);
+          ctx.lineTo(984, y + 24);
           ctx.stroke();
         });
 
         // Footer safety & GenRank attribution
         ctx.fillStyle = "#B83820";
-        ctx.font = "700 24px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("예약 병원의 안내문이 최우선입니다. 약 복용은 임의로 변경하지 마세요.", 104, 1086);
+        ctx.font = "700 " + (isLarge ? "27" : "24") + "px 'Pretendard', 'Malgun Gothic', sans-serif";
+        ctx.fillText("예약 병원의 안내문이 최우선입니다. 복용 약은 임의로 끊지 마세요.", 96, 1110);
 
         ctx.fillStyle = "#6C665C";
         ctx.font = "500 22px 'Pretendard', 'Malgun Gothic', sans-serif";
-        ctx.fillText("출처: GenRank.com (" + (boot.week_label_ko || "실시간 측정 주") + ")", 104, 1188);
-        ctx.fillText("https://genrank-radar.onrender.com", 104, 1226);
+        ctx.fillText("출처: GenRank.com (" + (boot.week_label_ko || "실시간 측정 주") + ")", 96, 1196);
+        ctx.fillText("https://genrank-radar.onrender.com", 96, 1234);
 
         const a = document.createElement("a");
-        a.download = "last-sip-" + (examDateIso || "checkup") + ".png";
+        a.download = "last-sip-" + (isLarge ? "family-" : "") + (examDateIso || "checkup") + ".png";
         a.href = canvas.toDataURL("image/png");
         document.body.appendChild(a);
         a.click();
@@ -1027,61 +1185,37 @@
         btn.setAttribute("aria-pressed", isSel ? "true" : "false");
       });
 
-      // 4) Update hero spread headline dynamically (aligned 1:1 with SSR AI-model split priority)
+      // 4) Update hero spread headline dynamically (hospital bedside prescription framing)
       const heroEl = document.getElementById("hero-spread-subline");
       if (heroEl) {
         clearNode(heroEl);
         if (activePrepProfile === "colon") {
           heroEl.textContent =
             "대장내시경 포함 검진은 장정결제 복용과 식이·물 마감 시각이 일반 검진 기준과 크게 다릅니다. 예약 병원의 대장내시경 전용 안내문을 반드시 확인해 주세요.";
-        } else if (timedModels.length >= 2) {
-          timedModels.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
-          const em = timedModels[0];
-          const lm = timedModels[timedModels.length - 1];
-          const mSpreadH = (lm.timing.water_axis_min - em.timing.water_axis_min) / 60;
-          if (mSpreadH > 0) {
-            heroEl.appendChild(document.createTextNode("어제 어떤 AI에게 물어봤는지에 따라 오늘 밤 물 마감 시각이 "));
-            const ms = document.createElement("strong");
-            ms.textContent = formatHoursClean(mSpreadH) + "시간";
-            heroEl.appendChild(ms);
-            heroEl.appendChild(document.createTextNode(" 달라집니다. " + boot.region_name_ko + " " + timeKo + " 검진 기준, "));
-            const s1 = document.createElement("strong");
-            s1.textContent = em.modelName;
-            heroEl.appendChild(s1);
-            heroEl.appendChild(document.createTextNode(" 추천(" + em.centerName + " · " + shortClock(em.timing.water_label_ko) + ")과 "));
-            const s2 = document.createElement("strong");
-            s2.textContent = lm.modelName;
-            heroEl.appendChild(s2);
-            heroEl.appendChild(document.createTextNode(" 추천(" + lm.centerName + " · " + shortClock(lm.timing.water_label_ko) + ")의 차이입니다."));
-          } else {
-            heroEl.textContent = boot.region_name_ko + " 추천 병원 중 " + timeKo + " 기준 공식 시각 확인 기관을 유리컵으로 확인하세요.";
-          }
         } else if (timed.length >= 2) {
           timed.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
           const earliest = timed[0];
           const latest = timed[timed.length - 1];
           const spreadH = (latest.timing.water_axis_min - earliest.timing.water_axis_min) / 60;
           if (spreadH > 0) {
-            heroEl.appendChild(document.createTextNode("AI가 추천한 " + boot.region_name_ko + " 검진센터, 같은 " + timeKo + " 검진이라도 "));
-            const s1 = document.createElement("strong");
-            s1.textContent = earliest.center.name + "(" + shortClock(earliest.timing.water_label_ko) + ")";
-            heroEl.appendChild(s1);
-            heroEl.appendChild(document.createTextNode("과 "));
-            const s2 = document.createElement("strong");
-            s2.textContent = latest.center.name + "(" + shortClock(latest.timing.water_label_ko) + ")";
-            heroEl.appendChild(s2);
-            heroEl.appendChild(document.createTextNode("은 공식 물 마감 시각이 "));
+            heroEl.appendChild(document.createTextNode("같은 " + boot.region_name_ko + " " + timeKo + " 검진도 예약 병원에 따라 마지막 물 한 모금이 "));
             const s3 = document.createElement("strong");
             s3.textContent = formatHoursClean(spreadH) + "시간";
             heroEl.appendChild(s3);
-            heroEl.appendChild(document.createTextNode(" 다릅니다."));
+            heroEl.appendChild(
+              document.createTextNode(
+                " 다릅니다 (" + earliest.center.name + " " + shortClock(earliest.timing.water_label_ko) +
+                " ~ " + latest.center.name + " " + shortClock(latest.timing.water_label_ko) +
+                "). 병원을 고르면 침대 머리맡 실시간 시계와 가족 약봉투 처방표가 바로 열립니다."
+              )
+            );
           } else {
-            heroEl.textContent = boot.region_name_ko + " 추천 병원 중 " + timeKo + " 기준 공식 시각 확인 기관을 유리컵으로 확인하세요.";
+            heroEl.textContent = boot.region_name_ko + " 검진센터 " + timeKo + " 기준 공식 물 마감 시계와 종이 처방표를 확인하세요.";
           }
         } else if (timed.length === 1) {
           heroEl.textContent =
-            boot.region_name_ko + " 추천 병원 중 " + timeKo + " 기준 공식 시각 확인 기관: " +
-            timed[0].center.name + " (" + timed[0].timing.water_label_ko + ").";
+            boot.region_name_ko + " " + timeKo + " 기준 공식 시각 확인 기관: " +
+            timed[0].center.name + " (" + timed[0].timing.water_label_ko + "). 침대 머리맡 카운트다운과 처방표를 바로 확인하세요.";
         } else {
           heroEl.textContent =
             timeKo + " 검진은 대부분 기관에서 개별 안내 확인이 필요합니다. 예약 병원의 공식 안내문을 직접 확인해 주세요.";
@@ -1301,6 +1435,16 @@
           });
           actionStrip.appendChild(pngBtn);
 
+          const printBtn = document.createElement("button");
+          printBtn.type = "button";
+          printBtn.id = "print-slip-btn";
+          printBtn.className = "btn-outline";
+          printBtn.textContent = "냉장고 부착 인쇄 / PDF";
+          printBtn.addEventListener("click", function () {
+            window.print();
+          });
+          actionStrip.appendChild(printBtn);
+
           const shareBtn = document.createElement("button");
           shareBtn.type = "button";
           shareBtn.id = "share-card-btn";
@@ -1331,6 +1475,7 @@
       updateSavedPassBar();
       updateReturnPassStages();
       updateGlassVisuals(isScrubbing, scrubMin);
+      updateLiveBedsideClock();
     }
 
     async function handleShare(shareBtn) {
@@ -1687,7 +1832,51 @@
       }
     }
 
-    // Live 30s KST clock tick
+    if (bedsideModeBtn && bedsideOverlay) {
+      bedsideModeBtn.addEventListener("click", function () {
+        updateLiveBedsideClock();
+        bedsideOverlay.removeAttribute("hidden");
+        document.body.style.overflow = "hidden";
+        if (bedsideCloseBtn) bedsideCloseBtn.focus();
+      });
+    }
+
+    function closeBedsideOverlay() {
+      if (!bedsideOverlay || bedsideOverlay.hasAttribute("hidden")) return;
+      bedsideOverlay.setAttribute("hidden", "hidden");
+      document.body.style.overflow = "";
+      if (bedsideModeBtn) bedsideModeBtn.focus();
+    }
+
+    if (bedsideCloseBtn) {
+      bedsideCloseBtn.addEventListener("click", closeBedsideOverlay);
+    }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeBedsideOverlay();
+    });
+
+    if (logCupBtn) {
+      logCupBtn.addEventListener("click", recordHydrationCup);
+    }
+    if (bedsideCupBtn) {
+      bedsideCupBtn.addEventListener("click", recordHydrationCup);
+    }
+    if (resetCupBtn) {
+      resetCupBtn.addEventListener("click", function () {
+        try {
+          window.localStorage.removeItem(hydrationStorageKey());
+        } catch {
+          /* ignore */
+        }
+        updateLiveBedsideClock();
+        updateSavedPassBar();
+      });
+    }
+
+    // Live 1s bedside countdown + 30s SVG water level tick
+    window.setInterval(function () {
+      updateLiveBedsideClock();
+    }, 1000);
     window.setInterval(function () {
       if (!isScrubbing) updateGlassVisuals(false, scrubMin);
     }, 30000);

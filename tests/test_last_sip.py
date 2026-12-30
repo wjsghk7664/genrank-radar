@@ -1009,6 +1009,81 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
             self.assertIn("GenRank", body.decode("utf-8"), f"Missing GenRank link on {route}")
             self.assertIn("https://www.genrank.com/", body.decode("utf-8"), f"Missing clickable GenRank URL on {route}")
 
+    def test_v6_bedside_clock_hydration_log_print_slip_and_clinical_discoveries(self) -> None:
+        """v6: Verify Bedside Nightstand Mode, hydration log, print slip, and live cross-tabulated clinical discoveries."""
+        from api.protocol_audit import audit_nationwide_regions
+
+        # 1) Live clinical_discoveries dynamic computation across capital + non-capital + early-cutoff center
+        raw_cap = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "M1"}, {"model_id": "m2", "name": "M2"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "KMI 한국의학연구소 강남검진센터를 추천합니다. 전날 금식 준비가 필요합니다.",
+                    "entities": [{"id": "k1", "slug": "kmi", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1}],
+                },
+                {
+                    "model_id": "m2",
+                    "status": "ok",
+                    "response_text": "KMI 한국의학연구소 강남검진센터는 시설이 깔끔합니다.",
+                    "entities": [{"id": "k1", "slug": "kmi", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1}],
+                },
+            ],
+        }
+        raw_noncap = {
+            "question": {"slug": "services-health-checkup--gwangju", "text": "광주"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "M1"}, {"model_id": "m2", "name": "M2"}],
+            "responses": [
+                {"model_id": "m1", "status": "ok", "response_text": "광주 센터: 물은 밤 10시까지만 마시세요.", "entities": []},
+                {"model_id": "m2", "status": "ok", "response_text": "광주 센터: 8시간 이상 공복을 지켜주세요.", "entities": []},
+            ],
+        }
+        nw = audit_nationwide_regions({"seoul-gangnam": raw_cap, "gwangju": raw_noncap})
+        cd = nw["clinical_discoveries"]
+        # 3 answers mentioned fasting/water (1 generic + 1 fasting + 1 water), 2 omitted water -> 66.7%
+        self.assertEqual(cd["half_guidance_trap"]["prep_mentioned_count"], 3)
+        self.assertEqual(cd["half_guidance_trap"]["omitted_water_count"], 2)
+        self.assertEqual(cd["half_guidance_trap"]["omitted_water_pct"], 66.7)
+        # KMI (20:00 early cutoff) recommended twice in seoul-gangnam, both omitted water -> 2/2 (100.0%)
+        self.assertEqual(cd["early_cutoff_blindspot"]["recommended_responses"], 2)
+        self.assertEqual(cd["early_cutoff_blindspot"]["blindspot_responses"], 2)
+        # Capital 1/2 none (50.0%) vs non-capital 0/2 none (0.0%) -> +50.0%p
+        self.assertEqual(cd["capital_inversion"]["capital_none_pct"], 50.0)
+        self.assertEqual(cd["capital_inversion"]["noncapital_none_pct"], 0.0)
+        self.assertEqual(cd["capital_inversion"]["gap_pp"], 50.0)
+        self.assertEqual(cd["capital_inversion"]["water_found_regions"], ["광주"])
+
+        # 2) SSR v6 elements & removal of AI-comparison hero framing
+        c_home, _, b_home = self._get("/")
+        self.assertEqual(c_home, 200)
+        html_home = b_home.decode("utf-8")
+        self.assertNotIn("어제 어떤 AI에게 물어봤는지에 따라", html_home)
+        for token in (
+            'id="live-bedside-timer"',
+            'id="bedside-mode-btn"',
+            'id="bedside-overlay"',
+            'id="hydration-log-bar"',
+            'id="log-cup-btn"',
+            'id="large-print-toggle"',
+            'id="print-slip-btn"',
+            'id="hospital-gap-stamp"',
+            'id="clinical-discoveries"',
+            "@media print",
+        ):
+            self.assertIn(token, html_home, f"Missing v6 token {token} on /")
+
+        c_nw, _, b_nw = self._get("/nationwide")
+        self.assertEqual(c_nw, 200)
+        self.assertIn('id="clinical-discoveries"', b_nw.decode("utf-8"))
+
+        # 3) Zero .innerHTML assignment anywhere in static/app.js
+        js_src = (APP_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn(".innerHTML", js_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

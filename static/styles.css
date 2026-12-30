@@ -476,11 +476,293 @@ a:hover {
   background: var(--amber-tint);
   color: var(--amber);
 }
+.sip-btn.is-night {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #F4C07A;
+}
+.sip-btn.is-night:hover {
+  background: #2B2824;
+}
 .sip-counter {
   margin-top: 5px;
   font-size: 0.78rem;
   color: var(--water-deep);
   font-weight: 600;
+}
+
+/* Live Bedside Countdown Pill & Real Hydration Log */
+.live-timer-pill {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 11px;
+  border: 1px solid var(--water);
+  border-left: 4px solid var(--water);
+  background: var(--water-tint);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.live-timer-pill.is-fasting {
+  border-color: var(--amber);
+  background: var(--amber-tint);
+}
+.live-timer-pill span {
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.live-timer-pill strong {
+  font-family: var(--font-serif);
+  font-size: 1.02rem;
+  color: var(--water-deep);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.live-timer-pill.is-fasting strong {
+  color: var(--amber);
+}
+.hydration-log-bar {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-top: 1px dashed var(--rule-strong);
+  border-bottom: 1px dashed var(--rule-strong);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+}
+.hydration-log-bar span {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.hydration-btns {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.btn-mini {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+/* Prescription Clinical Gap Stamp & Large-Print Family Toggle */
+.gap-stamp {
+  padding: 8px 11px;
+  border: 1px dashed var(--amber);
+  background: var(--amber-tint);
+  color: var(--ink);
+  font-size: 0.8rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gap-stamp span {
+  color: var(--amber);
+  font-weight: 700;
+  word-break: keep-all;
+}
+.gap-stamp a {
+  font-size: 0.77rem;
+  white-space: nowrap;
+}
+.png-mode-row {
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.large-print-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.large-print-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+
+/* 3-Card Live Clinical Paradox Discoveries */
+.discovery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.discovery-card {
+  padding: 15px 15px 13px;
+  border: 1px solid var(--ink);
+  border-top: 3px solid var(--amber);
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.discovery-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.01em;
+}
+.discovery-stat {
+  font-family: var(--font-serif);
+  font-size: 1.24rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+  word-break: keep-all;
+}
+.discovery-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  line-height: 1.56;
+  word-break: keep-all;
+  flex: 1 1 auto;
+}
+.discovery-card p strong {
+  color: var(--ink);
+}
+.discovery-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.77rem;
+  color: var(--ink-3);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Fullscreen Warm-Amber Bedside Nightstand Clock Overlay (Zero Blue Light) */
+.bedside-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #141210;
+  color: #F2DEC0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.bedside-overlay[hidden] {
+  display: none;
+}
+.bedside-card {
+  width: 100%;
+  max-width: 560px;
+  border: 1px solid #4A4035;
+  border-top: 4px solid #E5984B;
+  background: #1B1815;
+  padding: 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+}
+.bedside-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bedside-badge {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #E5984B;
+}
+.bedside-close-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid #6E5F4E;
+  background: #25201B;
+  color: #F2DEC0;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bedside-hospital {
+  font-family: var(--font-serif);
+  font-size: 1.26rem;
+  margin: 0;
+  color: #FAF0E1;
+  word-break: keep-all;
+}
+.bedside-status {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #E5984B;
+  word-break: keep-all;
+}
+.bedside-countdown {
+  font-family: var(--font-serif);
+  font-size: clamp(2.1rem, 9vw, 3.3rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #FFF4E4;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.bedside-bar-track {
+  width: 100%;
+  height: 10px;
+  background: #2C2620;
+  border: 1px solid #4A4035;
+  overflow: hidden;
+}
+.bedside-bar-fill {
+  height: 100%;
+  background: #E5984B;
+}
+.bedside-guard-msg {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #CFC0AB;
+  word-break: keep-all;
+}
+.bedside-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #352E27;
+}
+.bedside-cup-btn {
+  min-height: 48px;
+  padding: 10px 18px;
+  border: 1px solid #E5984B;
+  background: #2B2117;
+  color: #FFE6C4;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bedside-cup-btn:disabled {
+  border-color: #B83820;
+  background: #331915;
+  color: #F4A595;
+  cursor: not-allowed;
+}
+.bedside-cup-stat {
+  font-size: 0.82rem;
+  color: #C4B39D;
 }
 
 /* Right Clinical Prescription Column */
@@ -1191,6 +1473,29 @@ a:hover {
   .pass-grid {
     grid-template-columns: 1fr;
   }
+  .discovery-grid {
+    grid-template-columns: 1fr;
+  }
+  .control-bar {
+    padding: 8px 10px;
+    margin: 8px 0 10px;
+    gap: 7px;
+  }
+  .stage-title-row {
+    margin-bottom: 8px;
+  }
+  .stage-title-row h1 {
+    font-size: 1.24rem;
+    margin-bottom: 3px;
+  }
+  .stage-subline {
+    font-size: 0.82rem;
+    line-height: 1.48;
+  }
+  .meta-stamp {
+    margin-top: 4px;
+    font-size: 0.74rem;
+  }
   .tufte-row {
     grid-template-columns: minmax(0, 1fr) 82px;
   }
@@ -1236,18 +1541,74 @@ a:hover {
 
 @media (max-width: 420px) {
   .stage-title-row h1 {
-    font-size: 1.28rem;
+    font-size: 1.24rem;
   }
   .stage-subline {
-    font-size: 0.84rem;
+    font-size: 0.82rem;
+  }
+  .schedule-row {
+    gap: 6px;
+    padding-top: 6px;
+  }
+  .time-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .time-bar .bar-label {
+    flex: 0 0 auto;
+    font-size: 0.76rem;
+  }
+  .time-pill {
+    flex: 0 0 auto;
+    padding: 6px 9px;
+    font-size: 0.79rem;
+    white-space: nowrap;
+  }
+  .booking-note {
+    display: none;
   }
   .timeline-list li {
     grid-template-columns: 1fr;
     gap: 2px;
   }
   .glass-touch-zone {
-    width: 184px;
-    height: 236px;
+    width: 170px;
+    height: 214px;
+  }
+}
+
+/* Authentic 1-Page Refrigerator/Bedside Paper Prescription Slip (@media print) */
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .topbar,
+  .status-banner,
+  .control-bar,
+  .saved-pass-bar,
+  .glass-column,
+  .png-mode-row,
+  .action-strip,
+  .section,
+  .site-footer,
+  .bedside-overlay {
+    display: none !important;
+  }
+  .stage-hero {
+    border: none !important;
+    padding: 0 !important;
+  }
+  .glass-workspace {
+    display: block !important;
+  }
+  #printable-prescription-sheet {
+    border: 2px dashed #000000 !important;
+    padding: 18px !important;
+    background: #FFFFFF !important;
   }
 }
 

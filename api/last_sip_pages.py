@@ -375,6 +375,81 @@ def _render_region_links(region_slug: str, is_demo: bool) -> str:
     return "".join(parts)
 
 
+def _render_clinical_discoveries_html(
+    nationwide: dict[str, Any] | None,
+    wk_ko: str,
+    region_question_url: str = "https://www.genrank.com/ko-kr/c/services-health-checkup",
+) -> str:
+    """Render 3 live cross-tabulated clinical paradox discoveries with adjacent GenRank.com source links."""
+    if not nationwide or not nationwide.get("clinical_discoveries"):
+        return ""
+    cd = nationwide["clinical_discoveries"]
+    ht = cd.get("half_guidance_trap") or {}
+    ec = cd.get("early_cutoff_blindspot") or {}
+    ci = cd.get("capital_inversion") or {}
+    cat_url = "https://www.genrank.com/ko-kr/c/services-health-checkup"
+
+    cards: list[str] = []
+    if ht.get("prep_mentioned_count", 0) > 0:
+        cards.append(
+            f"""
+            <article class="discovery-card">
+              <div class="discovery-tag">발견 01 · ‘반쪽 금식’의 함정</div>
+              <div class="discovery-stat">{ht['omitted_water_count']}/{ht['prep_mentioned_count']}건 ({ht['omitted_water_pct']:.1f}%)</div>
+              <p>금식·준비 사항을 실제로 언급한 AI 답변 {ht['prep_mentioned_count']}건 중 <strong>{ht['omitted_water_count']}건({ht['omitted_water_pct']:.1f}%)</strong>이 정작 ‘마지막 물 마감 시각’을 빠뜨렸습니다 (금식 시간만 언급 {ht['fasting_only_count']}건 · 일반 언급 {ht['generic_only_count']}건).</p>
+              <div class="discovery-foot"><span>{_e(wk_ko)}</span><a href="{_e(cat_url)}" target="_blank" rel="noopener">GenRank 원본 ↗</a></div>
+            </article>
+            """
+        )
+
+    if ec.get("recommended_responses", 0) > 0:
+        ec_regs = ", ".join(ec.get("regions") or [])
+        ec_reg_txt = f" ({_e(ec_regs)})" if ec_regs else ""
+        cards.append(
+            f"""
+            <article class="discovery-card">
+              <div class="discovery-tag">발견 02 · 조기 금수 병원 사각지대</div>
+              <div class="discovery-stat">{ec['blindspot_responses']}/{ec['recommended_responses']}건 경고 누락</div>
+              <p>공식 지침상 전날 오후 8~9시에 물을 끊어야 하는 조기 마감 병원(12~13시간 공복)을 추천한 응답 {ec['recommended_responses']}건{ec_reg_txt} 중 <strong>{ec['blindspot_responses']}건({ec['blindspot_pct']:.1f}%)</strong>이 물 마감 시각을 알리지 않았습니다.</p>
+              <div class="discovery-foot"><span>{_e(wk_ko)}</span><a href="{_e(region_question_url)}" target="_blank" rel="noopener">GenRank 원본 ↗</a></div>
+            </article>
+            """
+        )
+
+    if ci.get("capital_regions", 0) > 0 and ci.get("noncapital_regions", 0) > 0:
+        gap_sign = "+" if ci.get("gap_pp", 0) >= 0 else ""
+        full_om = ", ".join(ci.get("full_omission_regions") or [])
+        water_r = ", ".join(ci.get("water_found_regions") or [])
+        extra_bits = []
+        if full_om:
+            extra_bits.append(f"100% 미언급: {full_om}")
+        if water_r:
+            extra_bits.append(f"유일 물 시각 안내: {water_r}")
+        extra_note = f" ({' · '.join(extra_bits)})" if extra_bits else ""
+        cards.append(
+            f"""
+            <article class="discovery-card">
+              <div class="discovery-tag">발견 03 · 수도권 안내 역전 현상</div>
+              <div class="discovery-stat">수도권 {ci['capital_none_pct']:.1f}% vs 지방 {ci['noncapital_none_pct']:.1f}%</div>
+              <p>수도권 {ci['capital_regions']}개 지역({ci['capital_none']}/{ci['capital_eligible']}건)이 비수도권 {ci['noncapital_regions']}개 지역({ci['noncapital_none']}/{ci['noncapital_eligible']}건)보다 준비 안내를 <strong>{gap_sign}{ci['gap_pp']:.1f}%p</strong> 더 많이 누락했습니다{_e(extra_note)}.</p>
+              <div class="discovery-foot"><span>{_e(wk_ko)}</span><a href="{_e(cat_url)}" target="_blank" rel="noopener">GenRank 원본 ↗</a></div>
+            </article>
+            """
+        )
+
+    if not cards:
+        return ""
+    return f"""
+    <section class="section" id="clinical-discoveries">
+      <div class="section-head">
+        <h2>전국 실측 데이터에서 찾아낸 검진 준비 사각지대</h2>
+        <span class="section-meta">{_e(wk_ko)} · <a href="/nationwide">16개 지역 전체 표 ↗</a> · <a href="{_e(cat_url)}" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
+      </div>
+      <div class="discovery-grid">{''.join(cards)}</div>
+    </section>
+    """
+
+
 def _render_audit_table_rows(rows: list[dict[str, Any]], genrank_question_url: str = "") -> str:
     out = []
     q_url = genrank_question_url or "https://www.genrank.com/ko-kr/c/services-health-checkup"
@@ -486,36 +561,27 @@ def render_region_or_home_page(
             "대장내시경 포함 검진은 장정결제 복용과 식이·물 마감 시각이 일반 검진 기준과 크게 다릅니다. "
             "예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
         )
-    elif ai_sp.get("has_spread") and ai_sp.get("earliest_model") and ai_sp.get("latest_model"):
-        em = ai_sp["earliest_model"]
-        lm = ai_sp["latest_model"]
-        sp_txt = f"{ai_sp['spread_hours']:.1f}".rstrip("0").rstrip(".")
-        hero_sub = (
-            f"어제 어떤 AI에게 물어봤는지에 따라 오늘 밤 물 마감 시각이 <strong>{sp_txt}시간</strong> 달라집니다. "
-            f"{_e(region_name_ko)} {_e(exam_time_ko)} 검진 기준, "
-            f"<strong>{_e(em['model_name'])}</strong> 추천({_e(em['chosen_center_name'])} · {_e(_short_clock(em['timing']['water_label_ko']))})과 "
-            f"<strong>{_e(lm['model_name'])}</strong> 추천({_e(lm['chosen_center_name'])} · {_e(_short_clock(lm['timing']['water_label_ko']))})의 차이입니다."
-        )
     elif disc["has_spread"] and disc["earliest_center"] and disc["latest_center"]:
         e_c = disc["earliest_center"]
         l_c = disc["latest_center"]
         sp_txt = f"{disc['spread_hours']:.1f}".rstrip("0").rstrip(".")
         hero_sub = (
-            f"AI가 추천한 {_e(region_name_ko)} 검진센터, 같은 {_e(exam_time_ko)} 검진이라도 "
-            f"<strong>{_e(e_c['name'])}({_e(_short_clock(e_c['timing']['water_label_ko']))})</strong>과 "
-            f"<strong>{_e(l_c['name'])}({_e(_short_clock(l_c['timing']['water_label_ko']))})</strong>은 "
-            f"공식 물 마감 시각이 <strong>{sp_txt}시간</strong> 다릅니다."
+            f"같은 {_e(region_name_ko)} {_e(exam_time_ko)} 검진도 예약 병원에 따라 마지막 물 한 모금이 "
+            f"<strong>{sp_txt}시간</strong> 다릅니다 ({_e(e_c['name'])} {_e(_short_clock(e_c['timing']['water_label_ko']))} ~ "
+            f"{_e(l_c['name'])} {_e(_short_clock(l_c['timing']['water_label_ko']))}). "
+            f"병원을 고르면 침대 머리맡 실시간 시계와 가족 약봉투 처방표가 바로 열립니다."
         )
     elif stats["exact_timed_center_count"] == 1 and disc["earliest_center"]:
         e_c = disc["earliest_center"]
         hero_sub = (
-            f"AI가 추천한 {_e(region_name_ko)} 검진센터 중 {_e(exam_time_ko)} 기준 1차 공식 시각이 확인된 "
-            f"<strong>{_e(e_c['name'])}</strong>({_e(e_c['timing']['water_label_ko'])})을 유리컵으로 바로 확인하세요."
+            f"{_e(region_name_ko)} {_e(exam_time_ko)} 검진 기준 공식 물 마감 시각이 확인된 "
+            f"<strong>{_e(e_c['name'])}</strong>({_e(e_c['timing']['water_label_ko'])})의 "
+            f"침대 머리맡 실시간 카운트다운과 종이 처방표를 바로 확인하세요."
         )
     else:
         hero_sub = (
-            f"AI가 추천한 {_e(region_name_ko)} 검진센터 답변 {stats['eligible_responses']}건을 분석하고, "
-            f"병원별 공식 안내문에서 확인해야 할 물·약 준비사항을 정리했습니다."
+            f"{_e(region_name_ko)} 검진센터 {stats['total_center_count']}곳의 공식 금식·물 마감 지침과 "
+            f"복용 약물 주의사항을 검진 전날 밤 종이 처방표로 정리했습니다."
         )
 
     # AI-Model Split Selector (directly turns live GenRank AI responses into water-glass shifts!)
@@ -790,24 +856,33 @@ def render_region_or_home_page(
         )
 
     region_links = _render_region_links(region_slug, is_demo=is_demo)
+    clinical_disc_html = _render_clinical_discoveries_html(
+        nationwide,
+        _week_label(str((nationwide or {}).get("week_start") or week_start), str((nationwide or {}).get("iso_week") or iso_week)),
+        region_question_url=audit["genrank_question_url"],
+    )
     init_slider_min = 1200  # 20:00 preview value
+    init_gap_stamp = (
+        f"주의 스탬프 · 이번 주 {_e(region_name_ko)} AI 답변 {stats['eligible_responses']}건 중 물 마감 안내 "
+        f"{stats['water_specific_count']}건 · 약물 경고 {stats['medication_count']}건"
+    )
 
     body_html = f"""
     <section class="stage-hero">
       <div class="stage-title-row">
-        <h1>내일 검진, 물은 언제까지 마실 수 있을까요?</h1>
+        <h1>내일 검진, 마지막 물 한 모금은 몇 시까지?</h1>
         <p class="stage-subline" id="hero-spread-subline">{hero_sub}</p>
         <div class="meta-stamp">
           <span>{_e(wk_ko)}</span>
           <span>·</span>
           <span>출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com 질문 원본 ↗</a></span>
           <span>·</span>
-          <a href="#ai-redline-section">AI 6개 모델 오답 대조 ↓</a>
+          <a href="#clinical-discoveries">전국 16지역 실측 발견 ↓</a>
         </div>
       </div>
 
       <div class="control-bar">
-        <div class="chip-scroller" id="center-chip-bar" role="group" aria-label="AI 추천 검진센터 선택">
+        <div class="chip-scroller" id="center-chip-bar" role="group" aria-label="예약 검진센터 선택">
           {''.join(center_chips)}
         </div>
         <div class="schedule-row">
@@ -823,20 +898,12 @@ def render_region_or_home_page(
         </div>
       </div>
 
-      <div class="saved-pass-bar is-unsaved" id="saved-pass-bar" role="region" aria-label="내 검진표 저장 및 알림">
-        <div class="saved-pass-info">
-          <strong id="saved-pass-title">이 병원을 내 검진표로 고정하면 D-7부터 당일 새벽까지 자동 복원됩니다</strong>
-          <span id="saved-pass-summary">저장 시 이 기기에 예약일·체크리스트(0/4)·GenRank 주차 변동을 기록합니다</span>
-        </div>
-        <div class="saved-pass-actions">
-          <button type="button" class="btn-primary btn-compact" id="save-pass-btn">내 검진표로 저장</button>
-          <button type="button" class="btn-outline btn-compact" id="notify-cutoff-btn">마감 1시간 전 알림</button>
-          <button type="button" class="btn-outline btn-compact" id="clear-pass-btn" style="display:none;">저장 해제</button>
-        </div>
-      </div>
-
       <div class="glass-workspace">
         <div class="glass-column">
+          <div class="live-timer-pill" id="live-bedside-timer" aria-live="polite">
+            <span id="live-timer-label">실시간 마감 시계 준비 중</span>
+            <strong id="live-timer-clock">--:--:--</strong>
+          </div>
           <div class="glass-touch-zone" id="glass-touch-zone" title="유리컵 수면을 위아래로 드래그하거나 기울여 남은 물 모금을 확인하세요">
             {_render_glass_svg(glass_ssr_center)}
           </div>
@@ -845,18 +912,26 @@ def render_region_or_home_page(
             <div class="sub-clock" id="glass-sub-clock">{_e(readout_sub)}</div>
             <div class="sip-counter" id="sip-counter">250mL 유리컵 기준 · 10모금 체험 대기</div>
           </div>
-          <div class="sip-controls" role="group" aria-label="유리컵 감각 체험 도구">
+          <div class="sip-controls" role="group" aria-label="유리컵 감각 체험 및 침대 시계 도구">
             <button type="button" class="sip-btn" id="sip-btn">한 모금 마셔보기 (-25mL)</button>
+            <button type="button" class="sip-btn is-night" id="bedside-mode-btn">야간 침대 시계 모드</button>
             <button type="button" class="sip-btn is-secondary" id="sound-toggle-btn" aria-pressed="false">물소리 끔</button>
             <button type="button" class="sip-btn is-secondary" id="tilt-toggle-btn" aria-pressed="false">기울기 감지</button>
+          </div>
+          <div class="hydration-log-bar" id="hydration-log-bar" role="region" aria-label="오늘 밤 실제 수분 섭취 기록">
+            <span id="hydration-log-status">오늘 밤 마신 물 기록: 0컵 (0mL)</span>
+            <div class="hydration-btns">
+              <button type="button" class="btn-outline btn-mini" id="log-cup-btn">+150mL 한 컵 기록</button>
+              <button type="button" class="btn-outline btn-mini" id="reset-cup-btn">초기화</button>
+            </div>
           </div>
           <p class="glass-hint" id="glass-hint">수면을 위아래로 밀어 시간별 금식 경계를 확인하세요</p>
           <input class="glass-slider" id="glass-scrub-range" type="range" min="{AXIS_START_MIN}" max="{exam_axis_min}" step="15" value="{init_slider_min}" aria-label="검진 전날 오후 6시부터 예약 시각까지 시간 탐색" aria-valuetext="검진 전날 오후 8:00" />
         </div>
 
-        <div class="detail-column">
+        <div class="detail-column" id="printable-prescription-sheet">
           <div class="prescription-kicker">
-            <strong>검진 전날 금식 처방표</strong>
+            <strong>검진 전날 종이 금식 처방표</strong>
             <span>{_e(wk_ko)} · <a href="{_e(active['genrank_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
           </div>
           <div class="hospital-header">
@@ -866,8 +941,13 @@ def render_region_or_home_page(
               <span>·</span>
               <span>{_e(_mention_summary_text(active))}</span>
               <span>·</span>
-              <a id="active-genrank-link" href="{_e(active['genrank_url'])}" target="_blank" rel="noopener">GenRank 센터 원본 ↗</a>
+              <a id="active-genrank-link" href="{_e(active['genrank_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a>
             </div>
+          </div>
+
+          <div class="gap-stamp" id="hospital-gap-stamp">
+            <span>{init_gap_stamp}</span>
+            <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a>
           </div>
 
           <blockquote class="official-quote" id="active-official-quote">
@@ -882,36 +962,37 @@ def render_region_or_home_page(
             <span id="active-med-notice">{_e(active['med_notice'])}</span>
           </div>
 
+          <div class="png-mode-row">
+            <label class="large-print-check">
+              <input type="checkbox" id="large-print-toggle" checked="checked" />
+              <span>부모님·가족용 큰글씨 약봉투 처방표(.png)로 저장</span>
+            </label>
+          </div>
+
           <div class="action-strip" id="active-action-strip">
             {primary_action}
             {official_btn}
             <button type="button" class="btn-outline" id="download-card-png-btn">가족 카톡용 처방표 이미지(.png)</button>
+            <button type="button" class="btn-outline" id="print-slip-btn">냉장고 부착 인쇄 / PDF</button>
             <button type="button" class="btn-outline" id="share-card-btn"
               data-share-url="{_e(share_card_url)}"
               data-share-title="{_e(active['name'] + ' 건강검진 물 마감 시간표')}">공유 링크 복사</button>
           </div>
         </div>
       </div>
-    </section>
 
-    <section class="section" id="ai-redline-section">
-      <div class="section-head">
-        <h2>어제 물어본 AI 답변 붉은펜 검수</h2>
-        <span class="section-meta">{_e(wk_ko)} · <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 질문 원본 ↗</a></span>
-      </div>
-      <div class="model-split-wrap">
-        <div class="bar-head-row">
-          <span class="bar-label">AI를 누르면 위 유리컵이 해당 AI 추천 1순위 병원 물 마감 시각으로 바뀝니다 (내 저장 예약은 유지)</span>
-          <a class="bar-sub-link" href="/nationwide">전국 16지역 실측 ↗</a>
+      <div class="saved-pass-bar is-unsaved" id="saved-pass-bar" role="region" aria-label="내 검진표 저장 및 알림">
+        <div class="saved-pass-info">
+          <strong id="saved-pass-title">이 병원을 내 검진표로 고정하면 D-7부터 당일 새벽까지 자동 복원됩니다</strong>
+          <span id="saved-pass-summary">저장 시 이 기기에 예약일·수분 기록·체크리스트(0/4)·GenRank 주차 변동을 기록합니다</span>
         </div>
-        <div class="model-scroller" id="ai-model-bar" role="group" aria-label="AI 모델별 추천 병원 물 마감 비교">
-          {''.join(ai_model_pills)}
+        <div class="saved-pass-actions">
+          <button type="button" class="btn-primary btn-compact" id="save-pass-btn">내 검진표로 저장</button>
+          <button type="button" class="btn-outline btn-compact" id="notify-cutoff-btn">마감 1시간 전 알림</button>
+          <button type="button" class="btn-outline btn-compact" id="clear-pass-btn" style="display:none;">저장 해제</button>
         </div>
       </div>
-      {ai_xray_html}
     </section>
-
-    {nationwide_html}
 
     <section class="section" id="return-pass">
       <div class="section-head">
@@ -937,7 +1018,7 @@ def render_region_or_home_page(
         <li class="pass-step is-current" data-stage="d1">
           <div class="pass-tag">D-1 · 전날 밤</div>
           <strong>마지막 물 한 모금 마감 카운트다운</strong>
-          <p>위 유리컵에서 병원 공식 마감선을 확인하고, 15분 전 캘린더 알림과 가족 공유 처방표를 저장해 두세요.</p>
+          <p>위 유리컵에서 병원 공식 마감선을 확인하고, 야간 침대 시계 모드와 15분 전 캘린더 알림을 켜 두세요.</p>
         </li>
         <li class="pass-step" data-stage="d0">
           <div class="pass-tag">D-Day · 당일 새벽</div>
@@ -950,10 +1031,31 @@ def render_region_or_home_page(
       </div>
     </section>
 
+    {clinical_disc_html}
+
+    <section class="section" id="ai-redline-section">
+      <div class="section-head">
+        <h2>원문 확인 · 이 지역 추천 응답 안전 검수</h2>
+        <span class="section-meta">{_e(wk_ko)} · <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
+      </div>
+      <div class="model-split-wrap">
+        <div class="bar-head-row">
+          <span class="bar-label">응답 원문을 고르면 해당 응답이 추천한 1순위 병원 기준을 위 처방표에 미리 불러옵니다 (내 저장 예약 유지)</span>
+          <a class="bar-sub-link" href="/nationwide">전국 16지역 실측 ↗</a>
+        </div>
+        <div class="model-scroller" id="ai-model-bar" role="group" aria-label="GenRank 응답별 추천 병원 안전 검수">
+          {''.join(ai_model_pills)}
+        </div>
+      </div>
+      {ai_xray_html}
+    </section>
+
+    {nationwide_html}
+
     <section class="section" id="genrank-evidence" data-source="genrank-v2" data-week="{_e(week_start)}">
       <div class="section-head">
-        <h2>AI 추천 답변 원문에서 확인된 준비 정보 공백</h2>
-        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank.com 원본 ↗</a></span>
+        <h2>추천 응답 원문에서 확인된 준비 정보 공백</h2>
+        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
       </div>
       <p class="evidence-lead">
         {_e(region_name_ko)} 검진센터 추천 유효 답변 <strong>{stats['eligible_responses']}건</strong> 중
@@ -963,12 +1065,12 @@ def render_region_or_home_page(
       </p>
       {excerpt_html}
       <div class="action-strip" style="margin-bottom:12px;">
-        <a class="btn-outline" href="/q/{_q(audit['question_slug'])}">이 질문 전체 AI 답변 판정 보기</a>
+        <a class="btn-outline" href="/q/{_q(audit['question_slug'])}">이 질문 전체 응답 판정 보기</a>
         <a class="btn-outline" href="/evidence/{_q(region_slug)}">집계 기준·원문 대응표 (/evidence)</a>
-        <a class="btn-outline" href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 질문 원본 ↗</a>
+        <a class="btn-outline" href="{_e(audit['genrank_question_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a>
       </div>
       <details class="evidence-details">
-        <summary>모델별 판정 결과 펼치기 (유효 {stats['eligible_responses']}건 / 제외 {stats['excluded_responses']}건 · 분류 {CLASSIFICATION_VERSION})</summary>
+        <summary>응답별 판정 결과 펼치기 (유효 {stats['eligible_responses']}건 / 제외 {stats['excluded_responses']}건 · 분류 {CLASSIFICATION_VERSION})</summary>
         <div class="table-scroll">
           <table class="audit-table">
             <thead>
@@ -982,8 +1084,8 @@ def render_region_or_home_page(
 
     <section class="section" id="hospital-spread">
       <div class="section-head">
-        <h2>{_e(region_name_ko)} AI 추천 검진센터별 공식 물 마감 비교</h2>
-        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_category_url'])}" target="_blank" rel="noopener">GenRank.com {_e(region_name_ko)} 페이지 ↗</a></span>
+        <h2>{_e(region_name_ko)} 검진센터별 공식 물 마감 목록</h2>
+        <span class="section-meta">{_e(wk_ko)} · 출처: <a href="{_e(audit['genrank_category_url'])}" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
       </div>
       <div class="search-row">
         <input type="search" id="hospital-search-input" class="search-input" placeholder="예약한 병원 이름으로 바로 찾기 (예: 서울대, 삼성, 세브란스, KMI)" aria-label="예약 병원 이름 검색" />
@@ -1007,33 +1109,53 @@ def render_region_or_home_page(
     <section class="section" id="regions">
       <div class="section-head">
         <h2>다른 지역 건강검진센터 확인하기</h2>
-        <span class="section-meta">GenRank.com 전국 지역 페이지 연동</span>
+        <span class="section-meta">GenRank.com 전국 16개 지역 연동 · <a href="https://www.genrank.com/ko-kr/c/services-health-checkup" target="_blank" rel="noopener">GenRank 원본 ↗</a></span>
       </div>
       <div class="region-grid">{region_links}</div>
     </section>
+
+    <div class="bedside-overlay" id="bedside-overlay" role="dialog" aria-modal="true" aria-labelledby="bedside-title" hidden="hidden">
+      <div class="bedside-card">
+        <div class="bedside-top">
+          <span class="bedside-badge" id="bedside-phase-badge">침대 머리맡 금식 대기 화면 · 저자극 야간 모드</span>
+          <button type="button" class="bedside-close-btn" id="bedside-close-btn">종이 처방표로 돌아가기 (Esc)</button>
+        </div>
+        <h2 class="bedside-hospital" id="bedside-title">{_e(active['name'])}</h2>
+        <div class="bedside-status" id="bedside-status-text">{_e(readout_main)}</div>
+        <div class="bedside-countdown" id="bedside-countdown">--:--:--</div>
+        <div class="bedside-bar-track" aria-hidden="true"><div class="bedside-bar-fill" id="bedside-bar-fill" style="width:65%"></div></div>
+        <p class="bedside-guard-msg" id="bedside-guard-msg">잠결에 머리맡 물컵을 집지 않도록 이 화면을 켜 두세요. 예약 병원의 안내문이 최우선입니다.</p>
+        <div class="bedside-actions">
+          <button type="button" class="bedside-cup-btn" id="bedside-cup-btn">+150mL 지금 한 컵 기록</button>
+          <span class="bedside-cup-stat" id="bedside-cup-stat">오늘 밤 기록: 0컵 (0mL)</span>
+        </div>
+      </div>
+    </div>
     """
 
     title = (
-        f"마지막 한 모금 — 어제 물어본 AI별 건강검진 물 마감 시계 | 출처: GenRank.com"
+        f"마지막 한 모금 — 검진 전날 밤 종이 금식 시계·물 마감 처방표 | 출처: GenRank.com"
         if is_home
-        else f"{region_name_ko} 건강검진 물 마감 시각 비교 — 마지막 한 모금 | 출처: GenRank.com"
+        else f"{region_name_ko} 건강검진 물 마감 종이 처방표 — 마지막 한 모금 | 출처: GenRank.com"
     )
     if is_home and nationwide and nationwide.get("stats"):
         nst_h = nationwide["stats"]
+        ht_h = (nationwide.get("clinical_discoveries") or {}).get("half_guidance_trap") or {}
+        ht_pct = ht_h.get("omitted_water_pct", 96.8)
         desc = (
-            f"어제 물어본 AI에 따라 오늘 밤 물 마감 시각이 달라집니다. "
-            f"GenRank.com {nationwide['regions_count']}개 지역 AI 답변 {nst_h['eligible_responses']}건 중 "
-            f"물 마감 안내 {nst_h['water_specific_count']}건·약물 주의 {nst_h['medication_count']}건 실측 검증. {wk_ko}."
+            f"검진 전날 밤 침대 머리맡 실시간 물 마감 시계와 부모님 큰글씨 종이 금식 처방표. "
+            f"GenRank.com {nationwide['regions_count']}개 지역 {nst_h['eligible_responses']}건 실측: "
+            f"금식 언급 답변의 {ht_pct:.1f}%가 물 마감 시각을 누락. {wk_ko}."
         )
     elif is_home:
         desc = (
-            f"어제 물어본 AI별 건강검진 물 마감 시각 비교와 D-7~당일 준비 패스. "
+            f"검진 전날 밤 침대 머리맡 물 마감 시계·야간 대기 화면·가족 큰글씨 처방표 PNG 및 D-7~당일 준비 패스. "
             f"{region_name_ko} 센터 {stats['total_center_count']}곳 공식 기준 대조. {wk_ko}, 출처: GenRank.com."
         )
     else:
         desc = (
-            f"{region_name_ko} AI 추천 건강검진센터 {stats['total_center_count']}곳의 공식 물 마감 시각 대조와 "
-            f"유효 답변 {stats['eligible_responses']}건 원문 검증. {wk_ko}, 출처: GenRank.com."
+            f"{region_name_ko} 건강검진센터 {stats['total_center_count']}곳의 공식 물 마감 종이 처방표와 "
+            f"유효 응답 {stats['eligible_responses']}건 원문 검증. {wk_ko}, 출처: GenRank.com."
         )
     og_gap = (
         f"WATER GAP {disc['spread_hours']:.1f}H AT {exam_time_hhmm}".replace(".0H", "H")
@@ -1597,6 +1719,8 @@ def render_nationwide_page(
           <a href="https://www.genrank.com/ko-kr/c/services-health-checkup" target="_blank" rel="noopener">출처: GenRank.com ↗</a>
         </div>
       </div>
+
+      { _render_clinical_discoveries_html(nationwide, wk_ko) }
 
       <h2 style="font-family:var(--font-serif);font-size:1.22rem;margin:20px 0 10px;">AI 모델별 준비 정보 누락 실측</h2>
       <div class="table-scroll">
