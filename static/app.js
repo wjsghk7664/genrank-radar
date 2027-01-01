@@ -98,6 +98,18 @@
       .replace("전날 자정 ", "자정 ");
   }
 
+  function shortHospitalLabel(name, maxLen) {
+    const lim = maxLen || 15;
+    const txt = String(name || "")
+      .trim()
+      .replace("서울대학교병원 헬스케어시스템 ", "서울대병원 ")
+      .replace("KMI 한국의학연구소 ", "KMI ")
+      .replace("인제대학교 ", "")
+      .replace("헬스체크업(건강증진센터)", "헬스체크업");
+    if (txt.length <= lim) return txt;
+    return txt.slice(0, lim - 1).trim() + "…";
+  }
+
   function formatHoursClean(hours) {
     const rounded = Math.round(hours * 10) / 10;
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
@@ -150,16 +162,39 @@
       const gain = audioCtx.createGain();
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      if (kind === "cutoff") {
-        // Gentle low amber warning chime
+      if (kind === "cutoff" || kind === "knock") {
+        // Muted hollow glass knock for sealed/locked cutoff boundary
         osc.type = "triangle";
-        osc.frequency.setValueAtTime(330, now);
-        osc.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+        osc.frequency.setValueAtTime(kind === "knock" ? 195 : 330, now);
+        osc.frequency.exponentialRampToValueAtTime(kind === "knock" ? 112 : 220, now + 0.16);
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.09, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        gain.gain.linearRampToValueAtTime(0.1, now + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
         osc.start(now);
-        osc.stop(now + 0.3);
+        osc.stop(now + 0.21);
+      } else if (kind === "split_splash") {
+        // Dual acoustic cue: brief hollow knock (left sealed) followed immediately by crystalline pour (right open)
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(115, now + 0.1);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.085, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.13);
+
+        const osc2 = audioCtx.createOscillator();
+        const gain2 = audioCtx.createGain();
+        osc2.connect(gain2);
+        gain2.connect(audioCtx.destination);
+        osc2.type = "sine";
+        osc2.frequency.setValueAtTime(680, now + 0.11);
+        osc2.frequency.exponentialRampToValueAtTime(410, now + 0.28);
+        gain2.gain.setValueAtTime(0.001, now + 0.11);
+        gain2.gain.linearRampToValueAtTime(0.08, now + 0.13);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+        osc2.start(now + 0.11);
+        osc2.stop(now + 0.32);
       } else {
         // Pure bedside water droplet sweep
         osc.type = "sine";
@@ -302,6 +337,8 @@
     let previewUnlistedCenter = null;
     let savedWeekStart = "";
     let activePrepProfile = String(boot.prep_profile || "basic").toLowerCase();
+    let medsAttention = activePrepProfile === "meds";
+    if (activePrepProfile === "meds") activePrepProfile = "basic";
     let sipsTaken = 0;
     const MAX_SIPS = 10;
     let soundEnabled = false;
@@ -331,8 +368,15 @@
           if (typeof savedBooking.savedWeekStart === "string") {
             savedWeekStart = savedBooking.savedWeekStart;
           }
-          if (!urlParams.has("prep") && typeof savedBooking.prepProfile === "string") {
-            activePrepProfile = savedBooking.prepProfile;
+          const urlPrep = (urlParams.get("prep") || "").trim().toLowerCase();
+          if (typeof savedBooking.prepProfile === "string") {
+            const savedPrep = savedBooking.prepProfile.toLowerCase();
+            // ?prep=meds is an independent medication flag and MUST NOT overwrite saved colonoscopy protection!
+            if (urlPrep !== "basic" && urlPrep !== "colon") {
+              if (savedPrep === "colon") activePrepProfile = "colon";
+              else activePrepProfile = "basic";
+            }
+            medsAttention = Boolean(medsAttention || savedBooking.medsAttention || savedPrep === "meds");
           }
         } else {
           if (!matched) {
@@ -353,7 +397,9 @@
       centerSlug: activeSlug,
       examTimeHhmm: examTimeHhmm,
       examDateIso: examDateIso,
+      examDateExplicit: examDateExplicit,
       prepProfile: activePrepProfile,
+      medsAttention: medsAttention,
     };
 
     let scrubMin = 1200;
@@ -404,11 +450,225 @@
     const logCupBtn = document.getElementById("log-cup-btn");
     const resetCupBtn = document.getElementById("reset-cup-btn");
     const largePrintToggle = document.getElementById("large-print-toggle");
+    const singleModeBtn = document.getElementById("single-mode-btn");
+    const splitCompareBtn = document.getElementById("split-compare-btn");
+    const singleGlassPanel = document.getElementById("single-glass-panel");
+    const splitGlassStage = document.getElementById("split-glass-stage");
+    const splitTiltBtn = document.getElementById("split-tilt-btn");
+    const splitGyroBtn = document.getElementById("split-gyro-btn");
+    const splitLeftCupWrap = document.getElementById("split-left-cup-wrap");
+    const splitRightCupWrap = document.getElementById("split-right-cup-wrap");
+    const splitRightWater = document.getElementById("split-right-water");
+    const splitRightSurface = document.getElementById("split-right-surface");
+    const splitPourStream = document.getElementById("split-pour-stream");
+    const splitLeftName = document.getElementById("split-left-name");
+    const splitRightName = document.getElementById("split-right-name");
+    const splitLeftCutoff = document.getElementById("split-left-cutoff");
+    const splitRightCutoff = document.getElementById("split-right-cutoff");
+    const splitLeftVerdict = document.getElementById("split-left-verdict");
+    const splitRightVerdict = document.getElementById("split-right-verdict");
+    const splitLeftGenrank = document.getElementById("split-left-genrank");
+    const splitRightGenrank = document.getElementById("split-right-genrank");
+    const splitClockContext = document.getElementById("split-clock-context");
+    const splitClockValue = document.getElementById("split-clock-value");
+    const splitFactText = document.getElementById("split-fact-text");
+
     let hasSavedPass = restoredBooking;
     let notifyTimerIds = [];
+    let activeNotifySummary = "";
+    let bookingVersion = 0;
+    let lastLivePastCutoff = null;
+    let isSplitSimActive = Boolean(boot.start_in_split && !restoredBooking && boot.split_pair);
+    let splitRightSips = 0;
+    let splitCurrentPair = boot.split_pair || null;
+    let lastGyroPourMs = 0;
+    let splitAnimTimer = null;
+    const reduceMotion = Boolean(
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+
+    function computeDynamicSplitPair() {
+      if (activePrepProfile === "colon") return null;
+      const timed = [];
+      centers.forEach(function (c) {
+        const r = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
+        if (r.hasNumeric && r.timing) {
+          timed.push({ center: c, timing: r.timing });
+        }
+      });
+      if (timed.length < 2) return null;
+      timed.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
+      const earliest = timed[0];
+      const latest = timed[timed.length - 1];
+      const spreadH = Math.round(((latest.timing.water_axis_min - earliest.timing.water_axis_min) / 60) * 10) / 10;
+      if (spreadH <= 0) return null;
+      const eMin = earliest.timing.water_axis_min;
+      const lMin = latest.timing.water_axis_min;
+      let testMin = 1320;
+      if (!(eMin < 1320 && 1320 < lMin)) {
+        const rawMid = Math.floor((eMin + lMin) / 2);
+        const roundedMid = Math.round(rawMid / 30) * 30;
+        testMin = roundedMid > eMin && roundedMid < lMin ? roundedMid : rawMid;
+      }
+      return {
+        left_slug: earliest.center.slug,
+        left_name: earliest.center.name,
+        left_genrank_url: earliest.center.genrank_url,
+        left_water_axis_min: eMin,
+        left_water_label_ko: earliest.timing.water_label_ko,
+        right_slug: latest.center.slug,
+        right_name: latest.center.name,
+        right_genrank_url: latest.center.genrank_url,
+        right_water_axis_min: lMin,
+        right_water_label_ko: latest.timing.water_label_ko,
+        spread_hours: spreadH,
+        test_axis_min: testMin,
+        test_label_ko: formatAxisMinutesKo(testMin),
+        left_elapsed_hours: Math.round(((testMin - eMin) / 60) * 10) / 10,
+        right_remaining_hours: Math.round(((lMin - testMin) / 60) * 10) / 10,
+      };
+    }
+
+    function updateSplitStageUi() {
+      splitCurrentPair = computeDynamicSplitPair();
+      if (!splitCompareBtn) return;
+      if (!splitGlassStage || !splitCurrentPair) {
+        splitCompareBtn.disabled = true;
+        splitCompareBtn.textContent = activePrepProfile === "colon" ? "대장내시경 별도 안내" : "두 병원 동시 비교 (미지원)";
+        if (isSplitSimActive) setGlassStageMode(false);
+        return;
+      }
+      splitCompareBtn.disabled = false;
+      splitCompareBtn.textContent = shortClock(splitCurrentPair.test_label_ko) + " 두 병원 동시 기울이기";
+      const t = parseHhmm(examTimeHhmm);
+      const timeKo = formatKoreanClock(t.h, t.m);
+      const lShort = shortHospitalLabel(splitCurrentPair.left_name, 15);
+      const rShort = shortHospitalLabel(splitCurrentPair.right_name, 15);
+      if (splitClockContext) splitClockContext.textContent = "같은 " + boot.region_name_ko + " " + timeKo + " 검진 · 같은 시각";
+      if (splitClockValue) splitClockValue.textContent = shortClock(splitCurrentPair.test_label_ko);
+      if (splitLeftName) splitLeftName.textContent = lShort;
+      if (splitRightName) splitRightName.textContent = rShort;
+      if (splitLeftCutoff) splitLeftCutoff.textContent = "물 마감 " + shortClock(splitCurrentPair.left_water_label_ko);
+      if (splitRightCutoff) splitRightCutoff.textContent = "물 마감 " + shortClock(splitCurrentPair.right_water_label_ko);
+      if (splitLeftGenrank) {
+        splitLeftGenrank.textContent = lShort + " · GenRank ↗";
+        splitLeftGenrank.setAttribute("href", splitCurrentPair.left_genrank_url);
+      }
+      if (splitRightGenrank) {
+        splitRightGenrank.textContent = rShort + " · GenRank ↗";
+        splitRightGenrank.setAttribute("href", splitCurrentPair.right_genrank_url);
+      }
+      if (splitFactText) {
+        clearNode(splitFactText);
+        splitFactText.appendChild(document.createTextNode("같은 " + boot.region_name_ko + " " + timeKo + " 검진인데 두 병원의 물 마감은 "));
+        const spStrong = document.createElement("strong");
+        spStrong.textContent = formatHoursClean(splitCurrentPair.spread_hours) + "시간";
+        splitFactText.appendChild(spStrong);
+        splitFactText.appendChild(
+          document.createTextNode(
+            " 다릅니다. 이번 주 " + boot.region_name_ko + " AI 답변 " + (boot.eligible_responses || 0) + "건 중 물 마감 시각 안내는 "
+          )
+        );
+        const wStrong = document.createElement("strong");
+        wStrong.textContent = (boot.water_specific_count || 0) + "건";
+        splitFactText.appendChild(wStrong);
+        splitFactText.appendChild(document.createTextNode("뿐이었습니다."));
+      }
+
+      const leftSips = Math.max(0, MAX_SIPS - splitRightSips);
+      const waterH = Math.round((leftSips / MAX_SIPS) * 74);
+      const waterY = 130 - waterH;
+      if (splitRightWater) {
+        splitRightWater.setAttribute("y", String(waterY));
+        splitRightWater.setAttribute("height", String(waterH));
+      }
+      if (splitRightSurface) {
+        splitRightSurface.setAttribute("y1", String(waterY));
+        splitRightSurface.setAttribute("y2", String(waterY));
+        splitRightSurface.setAttribute("opacity", waterH > 0 ? "1" : "0");
+      }
+      if (splitLeftVerdict) {
+        splitLeftVerdict.textContent =
+          splitRightSips > 0
+            ? "기울임 차단 · 0mL (" + formatHoursClean(splitCurrentPair.left_elapsed_hours) + "시간 전 마감)"
+            : "기울여도 0mL (" + formatHoursClean(splitCurrentPair.left_elapsed_hours) + "시간 전 마감)";
+      }
+      if (splitRightVerdict) {
+        splitRightVerdict.textContent =
+          splitRightSips === 0
+            ? "기울이면 -25mL 허용 (" + formatHoursClean(splitCurrentPair.right_remaining_hours) + "시간 남음)"
+            : leftSips === 0
+            ? "250mL 완음 완료 · 다시 채우기 가능"
+            : "한 모금 허용 · 남은 " + leftSips + "모금 (" + (leftSips * 25) + "mL)";
+      }
+      if (splitTiltBtn) {
+        splitTiltBtn.textContent =
+          leftSips === 0 ? "오른쪽 잔 다시 채우기" : "두 컵 동시 기울이기 (-25mL vs 봉인)";
+      }
+    }
+
+    function setGlassStageMode(showSplit) {
+      if (showSplit && (!splitGlassStage || !splitCurrentPair)) return;
+      isSplitSimActive = Boolean(showSplit && splitGlassStage);
+      if (singleGlassPanel) {
+        if (isSplitSimActive) singleGlassPanel.setAttribute("hidden", "hidden");
+        else singleGlassPanel.removeAttribute("hidden");
+      }
+      if (splitGlassStage) {
+        if (isSplitSimActive) splitGlassStage.removeAttribute("hidden");
+        else splitGlassStage.setAttribute("hidden", "hidden");
+      }
+      if (singleModeBtn) {
+        singleModeBtn.classList.toggle("active", !isSplitSimActive);
+        singleModeBtn.setAttribute("aria-selected", !isSplitSimActive ? "true" : "false");
+      }
+      if (splitCompareBtn) {
+        splitCompareBtn.classList.toggle("active", isSplitSimActive);
+        splitCompareBtn.setAttribute("aria-selected", isSplitSimActive ? "true" : "false");
+      }
+      if (isSplitSimActive) updateSplitStageUi();
+    }
+
+    function triggerSynchronizedSplitTilt() {
+      if (!splitCurrentPair) return;
+      if (splitRightSips >= MAX_SIPS) {
+        splitRightSips = 0;
+        if (soundEnabled) playWaterTone("refill");
+        vibrateBrief(16);
+        updateSplitStageUi();
+        return;
+      }
+      splitRightSips += 1;
+      if (soundEnabled) playWaterTone("split_splash");
+      vibrateBrief([70, 35, 70]);
+      if (!reduceMotion) {
+        if (splitLeftCupWrap) splitLeftCupWrap.classList.add("is-tilted");
+        if (splitRightCupWrap) splitRightCupWrap.classList.add("is-tilted");
+        if (splitPourStream) splitPourStream.setAttribute("opacity", "1");
+        if (splitAnimTimer) window.clearTimeout(splitAnimTimer);
+        splitAnimTimer = window.setTimeout(function () {
+          if (splitLeftCupWrap) splitLeftCupWrap.classList.remove("is-tilted");
+          if (splitRightCupWrap) splitRightCupWrap.classList.remove("is-tilted");
+          if (splitPourStream) splitPourStream.setAttribute("opacity", "0");
+        }, 420);
+      }
+      updateSplitStageUi();
+    }
+
+    function cancelScheduledNotifications(labelText) {
+      bookingVersion += 1;
+      notifyTimerIds.forEach(function (id) { window.clearTimeout(id); });
+      notifyTimerIds = [];
+      activeNotifySummary = "";
+      if (notifyCutoffBtn) {
+        notifyCutoffBtn.textContent = labelText || "마감 1시간 전 알림";
+      }
+    }
 
     function hydrationStorageKey() {
-      return HYDRATION_KEY_PREFIX + boot.region_slug + ":" + activeSlug + ":" + examDateIso;
+      const targetSlug = comparingAiPreview ? baseBooking.centerSlug : activeSlug;
+      const targetDate = comparingAiPreview ? baseBooking.examDateIso : examDateIso;
+      return HYDRATION_KEY_PREFIX + boot.region_slug + ":" + targetSlug + ":" + targetDate;
     }
 
     function readHydrationLog() {
@@ -423,6 +683,21 @@
       const h = readHydrationLog();
       const ml = h.cups * 150;
       const tail = h.lastTime ? " · 마지막 " + h.lastTime : "";
+      if (comparingAiPreview) {
+        const prevTxt = "AI 비교 미리보기 중 (내 수분 기록 " + h.cups + "컵 · " + ml + "mL 유지됨)";
+        if (hydrationLogStatus) hydrationLogStatus.textContent = prevTxt;
+        if (bedsideCupStat) bedsideCupStat.textContent = prevTxt;
+        if (logCupBtn) {
+          logCupBtn.disabled = true;
+          logCupBtn.textContent = "비교 중 기록 잠금";
+        }
+        if (bedsideCupBtn) {
+          bedsideCupBtn.disabled = true;
+          bedsideCupBtn.textContent = "비교 중 기록 잠금";
+        }
+        if (resetCupBtn) resetCupBtn.disabled = true;
+        return;
+      }
       const txt = pastCutoffNow
         ? "금수 시작됨 (오늘 기록 " + h.cups + "컵 · " + ml + "mL" + tail + ")"
         : "오늘 밤 마신 물 기록: " + h.cups + "컵 (" + ml + "mL" + tail + ")";
@@ -436,9 +711,14 @@
         bedsideCupBtn.disabled = Boolean(pastCutoffNow);
         bedsideCupBtn.textContent = pastCutoffNow ? "금수 시작 · 물 마시기 금지" : "+150mL 지금 한 컵 기록";
       }
+      if (resetCupBtn) resetCupBtn.disabled = false;
     }
 
     function recordHydrationCup() {
+      if (comparingAiPreview) {
+        updateHydrationUi(false);
+        return;
+      }
       const c = getActiveCenter();
       const res = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
       let pastNow = false;
@@ -538,6 +818,10 @@
         if (bedsideGuardMsg) bedsideGuardMsg.textContent = "마감 시각 전까지만 물을 나누어 드시고, 마감 후에는 입 헹구기만 하세요. 예약 병원의 안내문이 최우선입니다.";
       }
       updateHydrationUi(pastNow);
+      if (lastLivePastCutoff !== null && lastLivePastCutoff !== pastNow && !isScrubbing) {
+        updateGlassVisuals(false, scrubMin);
+      }
+      lastLivePastCutoff = pastNow;
     }
 
     if (dateInput && examDateIso) {
@@ -551,7 +835,9 @@
         centerSlug: activeSlug,
         examTimeHhmm: examTimeHhmm,
         examDateIso: examDateIso,
+        examDateExplicit: examDateExplicit,
         prepProfile: activePrepProfile,
+        medsAttention: medsAttention,
       };
       safeWriteStorageObject(bookingKey, {
         centerSlug: activeSlug,
@@ -559,6 +845,7 @@
         examTimeHhmm: examTimeHhmm,
         examDateIso: examDateIso,
         prepProfile: activePrepProfile,
+        medsAttention: medsAttention,
         savedWeekStart: boot.week_start || "",
         updatedAt: new Date().toISOString(),
       });
@@ -568,24 +855,30 @@
 
     function updateSavedPassBar() {
       if (!savedPassBar) return;
-      const c = getActiveCenter();
+      const savedCenter = comparingAiPreview
+        ? (centers.find(function (item) { return item.slug === baseBooking.centerSlug; }) || centers[0])
+        : getActiveCenter();
+      const displayTime = comparingAiPreview ? baseBooking.examTimeHhmm : examTimeHhmm;
+      const displayDate = comparingAiPreview ? baseBooking.examDateIso : examDateIso;
       const boxes = document.querySelectorAll("#prep-checklist input[data-check-id]");
       let doneCnt = 0;
       boxes.forEach(function (b) { if (b.checked) doneCnt += 1; });
       const totalCnt = boxes.length || 4;
 
-      if (hasSavedPass && c && c.slug) {
+      if (hasSavedPass && savedCenter && savedCenter.slug) {
         savedPassBar.classList.remove("is-unsaved");
         let dTag = "";
-        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(examDateIso || ""));
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(displayDate || ""));
         if (m) {
           const examDayMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0) - 9 * 3600000;
           const diffDays = Math.ceil((examDayMs - Date.now()) / (24 * 3600000));
           dTag = diffDays > 0 ? "D-" + diffDays + " · " : diffDays === 0 ? "D-Day · " : "경과 · ";
         }
-        const t = parseHhmm(examTimeHhmm);
+        const t = parseHhmm(displayTime);
         if (savedPassTitle) {
-          savedPassTitle.textContent = "내 검진표 저장됨 · " + dTag + c.name + " (" + examDateIso + " " + formatKoreanClock(t.h, t.m) + ")";
+          const previewTag = comparingAiPreview ? " · AI 비교 미리보기 중" : "";
+          savedPassTitle.textContent =
+            "내 검진표 저장됨 · " + dTag + savedCenter.name + " (" + displayDate + " " + formatKoreanClock(t.h, t.m) + ")" + previewTag;
         }
         if (savedPassSummary) {
           const h = readHydrationLog();
@@ -596,7 +889,7 @@
               : " · 재방문 시 자동 복원";
           savedPassSummary.textContent = "체크리스트 " + doneCnt + "/" + totalCnt + hydroTxt + driftTxt;
         }
-        if (savePassBtn) savePassBtn.textContent = "현재 설정으로 갱신";
+        if (savePassBtn) savePassBtn.textContent = comparingAiPreview ? "내 저장 병원으로 복귀" : "현재 설정으로 갱신";
         if (clearPassBtn) clearPassBtn.style.display = "";
       } else {
         savedPassBar.classList.add("is-unsaved");
@@ -807,11 +1100,17 @@
         el.classList.toggle("is-current", st === activeStage);
         const isPrio =
           (activePrepProfile === "colon" && st === "d3") ||
-          (activePrepProfile === "meds" && (st === "d7" || st === "d0"));
+          (medsAttention && (st === "d7" || st === "d0"));
         el.classList.toggle("is-priority", isPrio);
       });
       document.querySelectorAll("[data-prep-profile]").forEach(function (btn) {
-        const sel = btn.getAttribute("data-prep-profile") === activePrepProfile;
+        const prof = btn.getAttribute("data-prep-profile");
+        const sel =
+          prof === "meds"
+            ? medsAttention
+            : prof === "colon"
+            ? activePrepProfile === "colon"
+            : activePrepProfile !== "colon";
         btn.classList.toggle("active", sel);
         btn.setAttribute("aria-pressed", sel ? "true" : "false");
       });
@@ -1060,7 +1359,7 @@
           sipBtn.textContent = "마감 경과 (음용 불가)";
         } else {
           sipBtn.disabled = false;
-          sipBtn.textContent = sipsTaken >= MAX_SIPS ? "유리컵 다시 채우기" : "한 모금 마셔보기 (-25mL)";
+          sipBtn.textContent = sipsTaken >= MAX_SIPS ? "유리컵 다시 채우기" : "컵 기울여 한 모금 (-25mL)";
         }
       }
       if (cursorLine) {
@@ -1185,42 +1484,39 @@
         btn.setAttribute("aria-pressed", isSel ? "true" : "false");
       });
 
-      // 4) Update hero spread headline dynamically (hospital bedside prescription framing)
+      // 4) Update compact 1-line hero subline (NEVER restore multi-line intro above the glass!)
       const heroEl = document.getElementById("hero-spread-subline");
       if (heroEl) {
         clearNode(heroEl);
         if (activePrepProfile === "colon") {
-          heroEl.textContent =
-            "대장내시경 포함 검진은 장정결제 복용과 식이·물 마감 시각이 일반 검진 기준과 크게 다릅니다. 예약 병원의 대장내시경 전용 안내문을 반드시 확인해 주세요.";
+          heroEl.textContent = "대장내시경 포함 시 일반 금식 기준 대신 예약 병원 대장내시경 안내문을 확인하세요.";
         } else if (timed.length >= 2) {
           timed.sort(function (a, b) { return a.timing.water_axis_min - b.timing.water_axis_min; });
           const earliest = timed[0];
           const latest = timed[timed.length - 1];
           const spreadH = (latest.timing.water_axis_min - earliest.timing.water_axis_min) / 60;
           if (spreadH > 0) {
-            heroEl.appendChild(document.createTextNode("같은 " + boot.region_name_ko + " " + timeKo + " 검진도 예약 병원에 따라 마지막 물 한 모금이 "));
+            heroEl.appendChild(document.createTextNode("같은 " + boot.region_name_ko + " " + timeKo + " 검진도 병원별 물 마감이 "));
             const s3 = document.createElement("strong");
             s3.textContent = formatHoursClean(spreadH) + "시간";
             heroEl.appendChild(s3);
             heroEl.appendChild(
               document.createTextNode(
-                " 다릅니다 (" + earliest.center.name + " " + shortClock(earliest.timing.water_label_ko) +
-                " ~ " + latest.center.name + " " + shortClock(latest.timing.water_label_ko) +
-                "). 병원을 고르면 침대 머리맡 실시간 시계와 가족 약봉투 처방표가 바로 열립니다."
+                " 다릅니다 (" + shortClock(earliest.timing.water_label_ko) + " ~ " + shortClock(latest.timing.water_label_ko) + ")."
               )
             );
           } else {
-            heroEl.textContent = boot.region_name_ko + " 검진센터 " + timeKo + " 기준 공식 물 마감 시계와 종이 처방표를 확인하세요.";
+            heroEl.textContent = boot.region_name_ko + " 검진센터 " + timeKo + " 기준 공식 물 마감 시계";
           }
         } else if (timed.length === 1) {
           heroEl.textContent =
-            boot.region_name_ko + " " + timeKo + " 기준 공식 시각 확인 기관: " +
-            timed[0].center.name + " (" + timed[0].timing.water_label_ko + "). 침대 머리맡 카운트다운과 처방표를 바로 확인하세요.";
+            boot.region_name_ko + " " + timeKo + " 기준 " + shortHospitalLabel(timed[0].center.name, 16) +
+            " 공식 물 마감: " + shortClock(timed[0].timing.water_label_ko);
         } else {
-          heroEl.textContent =
-            timeKo + " 검진은 대부분 기관에서 개별 안내 확인이 필요합니다. 예약 병원의 공식 안내문을 직접 확인해 주세요.";
+          heroEl.textContent = timeKo + " 검진은 예약 병원의 공식 안내문을 직접 확인해 주세요.";
         }
       }
+      updateSplitStageUi();
 
       // 5) Update bottom hospital comparison list + propagate time/date/prep into /e/ and topbar links
       // When comparing AI models, topbar links use the atomic pre-comparison baseBooking snapshot so
@@ -1284,6 +1580,23 @@
 
       if (nameEl) nameEl.textContent = c.name;
 
+      const cShort = shortHospitalLabel(c.name, 15);
+      const heroEntityLink = document.getElementById("hero-entity-genrank-link");
+      if (heroEntityLink && c.genrank_url) {
+        heroEntityLink.setAttribute("href", c.genrank_url);
+        heroEntityLink.textContent = cShort + " · GenRank ↗";
+      }
+      const glassEntityLink = document.getElementById("glass-entity-genrank-link");
+      if (glassEntityLink && c.genrank_url) {
+        glassEntityLink.setAttribute("href", c.genrank_url);
+        glassEntityLink.textContent = cShort + " · GenRank 페이지 ↗";
+      }
+      const kickerLink = document.getElementById("kicker-genrank-link");
+      if (kickerLink && c.genrank_url) {
+        kickerLink.setAttribute("href", c.genrank_url);
+        kickerLink.textContent = cShort + " · GenRank ↗";
+      }
+
       if (badgesEl) {
         clearNode(badgesEl);
         const badge = document.createElement("span");
@@ -1307,7 +1620,7 @@
         const dot2 = document.createElement("span");
         dot2.textContent = "·";
         badgesEl.appendChild(dot2);
-        badgesEl.appendChild(makeLink("GenRank 센터 원본 ↗", c.genrank_url, true));
+        badgesEl.appendChild(makeLink(cShort + " · GenRank 페이지 ↗", c.genrank_url, true));
       }
 
       if (quoteText) {
@@ -1316,6 +1629,9 @@
             ? "대장내시경 포함 시 장정결제 복용 및 금식·물 마감 시각은 일반 건강검진 기준과 크게 다르므로, 예약 병원의 대장내시경 전용 공식 안내문을 반드시 확인해 주세요."
             : c.official_quote;
       }
+      const fallbackSearchUrl =
+        c.official_search_url ||
+        ("https://search.naver.com/search.naver?query=" + encodeURIComponent(c.name + " 건강검진 유의사항 금식"));
       if (quoteFooter) {
         clearNode(quoteFooter);
         if (c.official_url) {
@@ -1323,7 +1639,7 @@
           quoteFooter.appendChild(makeLink(c.official_url, c.official_url, true));
         } else {
           quoteFooter.appendChild(document.createTextNode("예약 병원 안내문 검색: "));
-          quoteFooter.appendChild(makeLink(c.name + " 유의사항 찾기 ↗", c.official_search_url, true));
+          quoteFooter.appendChild(makeLink(c.name + " 유의사항 찾기 ↗", fallbackSearchUrl, true));
         }
       }
 
@@ -1373,8 +1689,9 @@
         }
       }
 
-      if (medNoticeEl && c.med_notice) {
-        medNoticeEl.textContent = c.med_notice;
+      const effMedNotice = c.med_notice || boot.med_notice || "";
+      if (medNoticeEl && effMedNotice) {
+        medNoticeEl.textContent = effMedNotice;
       }
 
       // Rebuild action buttons cleanly so text, class, priority, AND href always match the active center & prep profile!
@@ -1394,7 +1711,7 @@
         clearNode(actionStrip);
         const offA = document.createElement("a");
         offA.id = "official-guide-link";
-        offA.setAttribute("href", c.official_url || c.official_search_url);
+        offA.setAttribute("href", c.official_url || fallbackSearchUrl);
         offA.setAttribute("target", "_blank");
         offA.setAttribute("rel", "noopener");
 
@@ -1460,8 +1777,9 @@
       }
 
       if (bookingNote) {
+        bookingNote.classList.toggle("is-preview", comparingAiPreview);
         if (comparingAiPreview) {
-          bookingNote.textContent = "AI 추천 비교 중 (저장된 내 예약은 유지됨)";
+          bookingNote.textContent = "AI 추천 비교 미리보기 중 (저장된 내 예약 유지됨)";
         } else if (restoredBooking) {
           bookingNote.textContent = "저장된 예약 복원됨 (" + examDateIso + ")";
         } else if (examDateExplicit) {
@@ -1517,9 +1835,12 @@
             centerSlug: activeSlug,
             examTimeHhmm: examTimeHhmm,
             examDateIso: examDateIso,
+            examDateExplicit: examDateExplicit,
             prepProfile: activePrepProfile,
+            medsAttention: medsAttention,
           };
         }
+        bookingVersion += 1;
         activeModelId = mid;
         comparingAiPreview = true;
         sipsTaken = 0;
@@ -1553,7 +1874,17 @@
 
     document.querySelectorAll("[data-prep-profile]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        activePrepProfile = btn.getAttribute("data-prep-profile") || "basic";
+        const clicked = btn.getAttribute("data-prep-profile") || "basic";
+        if (clicked === "meds") {
+          // Independent chronic-medication flag: NEVER strips active colonoscopy safety!
+          medsAttention = !medsAttention;
+        } else if (clicked === "colon") {
+          activePrepProfile = "colon";
+          if (!comparingAiPreview) cancelScheduledNotifications("대장내시경 별도 안내 확인");
+        } else {
+          activePrepProfile = "basic";
+          if (!comparingAiPreview) cancelScheduledNotifications();
+        }
         sipsTaken = 0;
         if (!comparingAiPreview) persistBooking();
         renderAll();
@@ -1569,6 +1900,12 @@
           vibrateBrief(15);
         } else {
           sipsTaken += 1;
+          if (!reduceMotion && touchZone) {
+            touchZone.classList.add("is-pouring");
+            window.setTimeout(function () {
+              touchZone.classList.remove("is-pouring");
+            }, 300);
+          }
           if (sipsTaken >= MAX_SIPS) {
             vibrateBrief([20, 45, 30]);
             if (soundEnabled) playWaterTone("cutoff");
@@ -1581,6 +1918,22 @@
       });
     }
 
+    if (singleModeBtn) {
+      singleModeBtn.addEventListener("click", function () {
+        setGlassStageMode(false);
+      });
+    }
+    if (splitCompareBtn) {
+      splitCompareBtn.addEventListener("click", function () {
+        setGlassStageMode(true);
+      });
+    }
+    if (splitTiltBtn) {
+      splitTiltBtn.addEventListener("click", function () {
+        triggerSynchronizedSplitTilt();
+      });
+    }
+
     if (soundBtn) {
       soundBtn.addEventListener("click", function () {
         soundEnabled = !soundEnabled;
@@ -1590,40 +1943,72 @@
       });
     }
 
+    function syncTiltButtonsUi(labelOverride) {
+      const txt = labelOverride || (tiltEnabled ? "기울기 센서 켜짐" : "폰 기울기 센서");
+      [tiltBtn, splitGyroBtn].forEach(function (b) {
+        if (!b) return;
+        b.setAttribute("aria-pressed", tiltEnabled ? "true" : "false");
+        b.textContent = txt;
+      });
+    }
+
     function handleDeviceTilt(ev) {
       if (!tiltEnabled || typeof ev.gamma !== "number") return;
       tiltDegrees = Math.max(-22, Math.min(22, ev.gamma * 0.65));
       renderWaveGeometry();
+      const nowMs = Date.now();
+      const isSteepPour = Math.abs(ev.gamma) >= 34 || (typeof ev.beta === "number" && ev.beta >= 0 && ev.beta <= 22);
+      if (isSteepPour && nowMs - lastGyroPourMs > 950) {
+        lastGyroPourMs = nowMs;
+        if (isSplitSimActive) {
+          triggerSynchronizedSplitTilt();
+        } else if (sipBtn && !sipBtn.disabled && sipsTaken < MAX_SIPS) {
+          sipsTaken += 1;
+          if (soundEnabled) playWaterTone("sip");
+          vibrateBrief(16);
+          updateGlassVisuals(false, scrubMin);
+        }
+      }
+    }
+
+    async function toggleDeviceTiltSensor() {
+      if (tiltEnabled) {
+        tiltEnabled = false;
+        tiltDegrees = 0;
+        window.removeEventListener("deviceorientation", handleDeviceTilt);
+        syncTiltButtonsUi();
+        renderWaveGeometry();
+        return;
+      }
+      if (typeof window.DeviceOrientationEvent === "undefined") {
+        syncTiltButtonsUi("센서 미지원 (버튼 체험)");
+        return;
+      }
+      try {
+        if (typeof DeviceOrientationEvent.requestPermission === "function") {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== "granted") {
+            syncTiltButtonsUi("센서 권한 거부 (버튼 체험)");
+            return;
+          }
+        }
+      } catch {
+        syncTiltButtonsUi("센서 권한 거부 (버튼 체험)");
+        return;
+      }
+      tiltEnabled = true;
+      window.addEventListener("deviceorientation", handleDeviceTilt);
+      syncTiltButtonsUi();
     }
 
     if (tiltBtn) {
-      tiltBtn.addEventListener("click", async function () {
-        if (tiltEnabled) {
-          tiltEnabled = false;
-          tiltDegrees = 0;
-          window.removeEventListener("deviceorientation", handleDeviceTilt);
-          tiltBtn.setAttribute("aria-pressed", "false");
-          tiltBtn.textContent = "기울기 감지";
-          renderWaveGeometry();
-          return;
-        }
-        try {
-          if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
-            const perm = await DeviceOrientationEvent.requestPermission();
-            if (perm !== "granted") return;
-          }
-        } catch {
-          /* desktop fallback via horizontal drag */
-        }
-        tiltEnabled = true;
-        window.addEventListener("deviceorientation", handleDeviceTilt);
-        tiltBtn.setAttribute("aria-pressed", "true");
-        tiltBtn.textContent = "기울기 켜짐";
-      });
+      tiltBtn.addEventListener("click", toggleDeviceTiltSensor);
+    }
+    if (splitGyroBtn) {
+      splitGyroBtn.addEventListener("click", toggleDeviceTiltSensor);
     }
 
     // Gentle living water meniscus loop (honors prefers-reduced-motion)
-    const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reduceMotion && wavePath) {
       function tickWave() {
         wavePhase = (wavePhase + 0.055) % (Math.PI * 2);
@@ -1641,6 +2026,7 @@
         sipsTaken = 0;
         comparingAiPreview = false;
         restoredBooking = false;
+        cancelScheduledNotifications();
         const matchedModel = modelSplits.find(function (m) { return m.chosen_center_slug === activeSlug; });
         if (matchedModel) {
           activeModelId = matchedModel.model_id;
@@ -1648,6 +2034,7 @@
         }
         vibrateBrief(18);
         persistBooking();
+        setGlassStageMode(false);
         renderAll();
       });
     });
@@ -1656,7 +2043,10 @@
       btn.addEventListener("click", function () {
         examTimeHhmm = btn.getAttribute("data-exam-time") || "09:00";
         restoredBooking = false;
-        if (!comparingAiPreview) persistBooking();
+        if (!comparingAiPreview) {
+          cancelScheduledNotifications();
+          persistBooking();
+        }
         renderAll();
       });
     });
@@ -1667,7 +2057,10 @@
           examDateIso = dateInput.value;
           examDateExplicit = true;
           restoredBooking = false;
-          if (!comparingAiPreview) persistBooking();
+          if (!comparingAiPreview) {
+            cancelScheduledNotifications();
+            persistBooking();
+          }
           renderAll();
         }
       });
@@ -1727,6 +2120,35 @@
 
     if (savePassBtn) {
       savePassBtn.addEventListener("click", function () {
+        if (comparingAiPreview && hasSavedPass) {
+          // Restore saved real booking without overwriting it with the AI preview center
+          bookingVersion += 1;
+          activeSlug = baseBooking.centerSlug;
+          examTimeHhmm = baseBooking.examTimeHhmm;
+          examDateIso = baseBooking.examDateIso;
+          examDateExplicit = Boolean(baseBooking.examDateExplicit);
+          activePrepProfile = baseBooking.prepProfile;
+          medsAttention = Boolean(baseBooking.medsAttention);
+          comparingAiPreview = false;
+          previewUnlistedCenter = null;
+          if (dateInput) dateInput.value = examDateIso;
+          if (notifyCutoffBtn) {
+            notifyCutoffBtn.textContent = notifyTimerIds.length > 0 && activeNotifySummary
+              ? activeNotifySummary
+              : "마감 1시간 전 알림";
+          }
+          renderAll();
+          vibrateBrief(18);
+          return;
+        }
+        if (previewUnlistedCenter) {
+          if (bookingNote) bookingNote.textContent = "상위 비교 목록 외 기관은 내 검진표로 저장할 수 없습니다. 예약 병원을 직접 선택해 주세요.";
+          return;
+        }
+        if (comparingAiPreview) {
+          // Explicitly committing a previously previewed hospital replaces any prior notification schedule
+          cancelScheduledNotifications();
+        }
         comparingAiPreview = false;
         previewUnlistedCenter = null;
         persistBooking();
@@ -1746,58 +2168,85 @@
         }
         hasSavedPass = false;
         restoredBooking = false;
-        notifyTimerIds.forEach(function (id) { window.clearTimeout(id); });
-        notifyTimerIds = [];
-        if (notifyCutoffBtn) notifyCutoffBtn.textContent = "마감 1시간 전 알림";
+        cancelScheduledNotifications();
         updateSavedPassBar();
       });
     }
 
     if (notifyCutoffBtn) {
       notifyCutoffBtn.addEventListener("click", async function () {
+        if (comparingAiPreview) {
+          notifyCutoffBtn.textContent = "비교 중 알림 불가 (내 병원 선택 후 설정)";
+          return;
+        }
         const c = getActiveCenter();
         const res = computeTimingForCenter(c, examTimeHhmm, activePrepProfile);
         if (!res.hasNumeric || !res.timing) {
-          notifyCutoffBtn.textContent = "공식 시각 확인 후 예약 가능";
+          cancelScheduledNotifications("공식 시각 확인 후 예약 가능");
           return;
         }
         if (typeof window.Notification === "undefined") {
           notifyCutoffBtn.textContent = "캘린더(.ics) 알림을 이용해 주세요";
           return;
         }
+        const reqVersion = bookingVersion;
         try {
           const perm = await window.Notification.requestPermission();
+          if (reqVersion !== bookingVersion || comparingAiPreview) {
+            return;
+          }
           if (perm !== "granted") {
             notifyCutoffBtn.textContent = "알림 차단됨 (.ics 이용 권장)";
             return;
           }
         } catch {
+          if (reqVersion !== bookingVersion || comparingAiPreview) {
+            return;
+          }
           notifyCutoffBtn.textContent = "캘린더(.ics) 알림을 이용해 주세요";
           return;
         }
-        notifyTimerIds.forEach(function (id) { window.clearTimeout(id); });
-        notifyTimerIds = [];
-        const cutMs = kstAxisToUtcMs(examDateIso, res.timing.water_axis_min);
+        // Re-read active center & timing after async permission dialog so state changes never leak
+        const cNow = getActiveCenter();
+        const resNow = computeTimingForCenter(cNow, examTimeHhmm, activePrepProfile);
+        if (!resNow.hasNumeric || !resNow.timing) {
+          cancelScheduledNotifications("공식 시각 확인 후 예약 가능");
+          return;
+        }
+        cancelScheduledNotifications();
+        const cutMs = kstAxisToUtcMs(examDateIso, resNow.timing.water_axis_min);
         const nowMs = Date.now();
         if (cutMs && cutMs > nowMs) {
+          const scheduledLabels = [];
           [60, 15].forEach(function (minsBefore) {
             const delay = cutMs - minsBefore * 60000 - nowMs;
             if (delay > 0 && delay < 7 * 24 * 3600000) {
               const tid = window.setTimeout(function () {
                 try {
                   new window.Notification("마지막 한 모금 — 물 마감 " + minsBefore + "분 전", {
-                    body: c.name + " 공식 물 마감: " + shortClock(res.timing.water_label_ko),
+                    body: cNow.name + " 공식 물 마감: " + shortClock(resNow.timing.water_label_ko),
                   });
                 } catch {
                   /* ignore */
                 }
               }, delay);
               notifyTimerIds.push(tid);
+              scheduledLabels.push(minsBefore + "분 전");
             }
           });
+          if (scheduledLabels.length === 0) {
+            const remainingMs = cutMs - nowMs;
+            if (remainingMs <= 15 * 60000) {
+              notifyCutoffBtn.textContent = "마감 15분 이내 (지금 바로 금수 준비)";
+            } else {
+              notifyCutoffBtn.textContent = "검진 7일 전부터 브라우저 알림 가능 (.ics 권장)";
+            }
+            return;
+          }
           persistBooking();
           updateSavedPassBar();
-          notifyCutoffBtn.textContent = "브라우저 알림 예약됨 (60·15분 전)";
+          activeNotifySummary = "브라우저 알림 예약됨 (" + scheduledLabels.join("·") + ")";
+          notifyCutoffBtn.textContent = activeNotifySummary;
         } else {
           notifyCutoffBtn.textContent = "이미 마감 경과 (날짜 확인)";
         }
@@ -1820,6 +2269,7 @@
       activeModelId = initMatchedModel.model_id;
       renderModelXray(initMatchedModel);
     }
+    setGlassStageMode(isSplitSimActive);
     renderAll();
 
     if (droppedSavedCenterName) {
@@ -1863,6 +2313,7 @@
     }
     if (resetCupBtn) {
       resetCupBtn.addEventListener("click", function () {
+        if (comparingAiPreview) return;
         try {
           window.localStorage.removeItem(hydrationStorageKey());
         } catch {

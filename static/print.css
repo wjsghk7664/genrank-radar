@@ -1,0 +1,32 @@
+/* 마지막 한 모금 v7 — Authentic 1-Page Refrigerator / Bedside Paper Prescription Print Slip */
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .topbar,
+  .status-banner,
+  .control-bar,
+  .saved-pass-bar,
+  .glass-column,
+  .png-mode-row,
+  .action-strip,
+  .section,
+  .site-footer,
+  .bedside-overlay {
+    display: none !important;
+  }
+  .stage-hero {
+    border: none !important;
+    padding: 0 !important;
+  }
+  .glass-workspace {
+    display: block !important;
+  }
+  #printable-prescription-sheet {
+    border: 2px dashed #000000 !important;
+    padding: 18px !important;
+    background: #FFFFFF !important;
+  }
+}

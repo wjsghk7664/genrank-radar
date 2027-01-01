@@ -61,7 +61,7 @@ class GenRankClient:
         self._cache: dict[str, dict[str, Any]] = {}
         self._active_week_by_lang: dict[str, str] = {}
         self._last_week_check_ts: dict[str, float] = {}
-        self._week_refresh_history: list[dict[str, str]] = []
+        self._week_refresh_history_by_key: dict[str, list[dict[str, str]]] = {}
 
         if cache_dir is not None:
             self.cache_dir: Path | None = Path(cache_dir)
@@ -141,14 +141,31 @@ class GenRankClient:
             return "Blocked target host: only https://www.genrank.com (or genrank.com / api.genrank.com) is permitted."
         return None
 
-    def _disk_cache_path(self, url: str) -> Path | None:
+    @staticmethod
+    def _key_scope_id(api_key: str) -> str:
+        return hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:12]
+
+    @classmethod
+    def _cache_scope_key(cls, url: str, api_key: str) -> str:
+        return f"{cls._key_scope_id(api_key)}|{url}"
+
+    @classmethod
+    def _week_scope_key(cls, api_key: str, language: str = "ko") -> str:
+        return f"{cls._key_scope_id(api_key)}:{language}"
+
+    def get_week_refresh_history(self, override_key: str | None = None) -> list[dict[str, str]]:
+        key_id = self._key_scope_id(self.resolve_api_key(override_key))
+        with self._cache_lock:
+            return list(self._week_refresh_history_by_key.get(key_id, []))
+
+    def _disk_cache_path(self, cache_key: str) -> Path | None:
         if not self.cache_dir:
             return None
-        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
+        digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:24]
         return self.cache_dir / f"{digest}.json"
 
-    def _read_disk_cache(self, url: str) -> dict[str, Any] | None:
-        path = self._disk_cache_path(url)
+    def _read_disk_cache(self, cache_key: str) -> dict[str, Any] | None:
+        path = self._disk_cache_path(cache_key)
         if not path or not path.is_file():
             return None
         try:
@@ -160,9 +177,9 @@ class GenRankClient:
         return None
 
     def _write_disk_cache_atomic(
-        self, url: str, data: dict[str, Any], etag: str | None, week_start: str
+        self, cache_key: str, url: str, data: dict[str, Any], etag: str | None, week_start: str
     ) -> None:
-        path = self._disk_cache_path(url)
+        path = self._disk_cache_path(cache_key)
         if not path:
             return
         tmp_path = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:10]}.tmp")
@@ -213,25 +230,25 @@ class GenRankClient:
         if len(responses) == 0:
             raise GenRankAPIError("empty", "이 지역은 이번 주 확인 가능한 답변이 없습니다.")
 
-    def _get_cached_entry(self, url: str) -> dict[str, Any] | None:
+    def _get_cached_entry(self, cache_key: str) -> dict[str, Any] | None:
         with self._cache_lock:
-            entry = self._cache.get(url)
+            entry = self._cache.get(cache_key)
             if entry is not None:
                 return entry
-        disk = self._read_disk_cache(url)
+        disk = self._read_disk_cache(cache_key)
         if disk is not None:
             with self._cache_lock:
                 # Re-check inside lock so disk never overwrites fresher memory entry
-                existing = self._cache.get(url)
+                existing = self._cache.get(cache_key)
                 if existing is not None and float(existing.get("ts") or 0.0) >= float(disk.get("saved_at") or 0.0):
                     return existing
-                self._cache[url] = {
+                self._cache[cache_key] = {
                     "ts": float(disk.get("saved_at") or 0.0),
                     "etag": disk.get("etag"),
                     "week_start": str(disk.get("week_start") or ""),
                     "data": disk["data"],
                 }
-                return self._cache[url]
+                return self._cache[cache_key]
         return None
 
     def _http_fetch_json(
@@ -288,13 +305,15 @@ class GenRankClient:
             raise GenRankAPIError("network", f"응답 수신 중 연결이 중단되었습니다: {exc}") from exc
 
     def sync_latest_week(self, api_key: str, language: str = "ko", force: bool = False) -> tuple[str, bool]:
-        """Serialized, monotonic check against GET /api/v2/runs so concurrent calls never regress weeks."""
+        """Serialized, monotonic check against GET /api/v2/runs scoped by credential so distinct keys never leak."""
         interval = float(self.config.get("week_check_interval_seconds", 1800))
+        key_id = self._key_scope_id(api_key)
+        scope = self._week_scope_key(api_key, language)
         with self._week_sync_lock:
             now = time.monotonic()
             with self._cache_lock:
-                last_ts = self._last_week_check_ts.get(language, 0.0)
-                known = self._active_week_by_lang.get(language, "")
+                last_ts = self._last_week_check_ts.get(scope, 0.0)
+                known = self._active_week_by_lang.get(scope, "")
             if not force and known and (now - last_ts) < interval:
                 return known, False
 
@@ -312,22 +331,23 @@ class GenRankClient:
 
             changed = False
             with self._cache_lock:
-                self._last_week_check_ts[language] = time.monotonic()
-                prev = self._active_week_by_lang.get(language, "")
+                self._last_week_check_ts[scope] = time.monotonic()
+                prev = self._active_week_by_lang.get(scope, "")
                 if latest and latest > prev:
                     if prev:
                         changed = True
-                        self._week_refresh_history.append(
+                        hist = self._week_refresh_history_by_key.setdefault(key_id, [])
+                        hist.append(
                             {
                                 "from_week": prev,
                                 "to_week": latest,
                                 "detected_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             }
                         )
-                        self._week_refresh_history = self._week_refresh_history[-10:]
-                    self._active_week_by_lang[language] = latest
+                        self._week_refresh_history_by_key[key_id] = hist[-10:]
+                    self._active_week_by_lang[scope] = latest
                 elif latest and not prev:
-                    self._active_week_by_lang[language] = latest
+                    self._active_week_by_lang[scope] = latest
             return latest, changed
 
     def fetch_with_stale_fallback(
@@ -341,7 +361,8 @@ class GenRankClient:
         """Fetch live JSON; validate before replacing cache; preserve valid cache on empty/fault."""
         ttl = float(self.config.get("cache_ttl_seconds", 3600))
         now_wall = time.time()
-        prior = self._get_cached_entry(url)
+        cache_key = self._cache_scope_key(url, api_key)
+        prior = self._get_cached_entry(cache_key)
 
         if prior is not None:
             age = now_wall - float(prior.get("ts") or 0.0)
@@ -375,7 +396,7 @@ class GenRankClient:
                         "error_message": f"새 측정 주({expected_week})가 아직 반영되지 않아 이전 주차({prior_wk}) 데이터를 표시합니다.",
                     }
                 with self._cache_lock:
-                    self._cache[url] = {"ts": now_wall, "etag": new_etag, "week_start": prior_wk, "data": prior["data"]}
+                    self._cache[cache_key] = {"ts": now_wall, "etag": new_etag, "week_start": prior_wk, "data": prior["data"]}
                 return prior["data"], {
                     "state": "live",
                     "from_cache": True,
@@ -403,8 +424,8 @@ class GenRankClient:
                     }
                 if actual_wk and (not prior_wk or actual_wk >= prior_wk):
                     with self._cache_lock:
-                        self._cache[url] = {"ts": now_wall, "etag": new_etag, "week_start": actual_wk, "data": fresh}
-                    self._write_disk_cache_atomic(url, fresh, new_etag, actual_wk)
+                        self._cache[cache_key] = {"ts": now_wall, "etag": new_etag, "week_start": actual_wk, "data": fresh}
+                    self._write_disk_cache_atomic(cache_key, url, fresh, new_etag, actual_wk)
                 return fresh, {
                     "state": "stale",
                     "from_cache": False,
@@ -418,8 +439,8 @@ class GenRankClient:
                 }
 
             with self._cache_lock:
-                self._cache[url] = {"ts": now_wall, "etag": new_etag, "week_start": actual_wk, "data": fresh}
-            self._write_disk_cache_atomic(url, fresh, new_etag, actual_wk)
+                self._cache[cache_key] = {"ts": now_wall, "etag": new_etag, "week_start": actual_wk, "data": fresh}
+            self._write_disk_cache_atomic(cache_key, url, fresh, new_etag, actual_wk)
             return fresh, {
                 "state": "live",
                 "from_cache": False,
@@ -465,7 +486,7 @@ class GenRankClient:
                     "state": "demo",
                     "auth_configured": False,
                     "week_start": str(demo.get("week_start") or ""),
-                    "week_refresh_history": list(self._week_refresh_history),
+                    "week_refresh_history": self.get_week_refresh_history(override_key),
                     "error_kind": "no_key",
                     "error_message": "GENRANK_API_KEY가 연결되지 않아 강남 오프라인 데모 예시를 표시하고 있습니다.",
                 }
@@ -473,7 +494,7 @@ class GenRankClient:
                 "state": "no_key",
                 "auth_configured": False,
                 "week_start": "",
-                "week_refresh_history": list(self._week_refresh_history),
+                "week_refresh_history": self.get_week_refresh_history(override_key),
                 "error_kind": "no_key",
                 "error_message": "GENRANK_API_KEY 환경 변수가 설정되지 않아 실시간 지역 데이터를 조회할 수 없습니다.",
             }
@@ -485,7 +506,7 @@ class GenRankClient:
         )
         diag["auth_configured"] = True
         diag["week_changed"] = week_changed
-        diag["week_refresh_history"] = list(self._week_refresh_history)
+        diag["week_refresh_history"] = self.get_week_refresh_history(override_key)
         diag["api_url"] = url
         return data, diag
 
@@ -510,7 +531,7 @@ class GenRankClient:
                 "regions_loaded": 1,
                 "regions_failed": max(0, len(region_slugs) - 1),
                 "week_start": str(demo.get("week_start") or ""),
-                "week_refresh_history": list(self._week_refresh_history),
+                "week_refresh_history": self.get_week_refresh_history(override_key),
                 "error_kind": "no_key",
                 "error_message": "GENRANK_API_KEY가 연결되지 않아 강남 오프라인 데모 1개 지역만 집계했습니다.",
             }
@@ -556,7 +577,7 @@ class GenRankClient:
                 "regions_failed": len(region_slugs),
                 "week_start": observed_week,
                 "week_changed": week_changed,
-                "week_refresh_history": list(self._week_refresh_history),
+                "week_refresh_history": self.get_week_refresh_history(override_key),
                 "error_kind": "network",
                 "error_message": "전국 지역 GenRank 응답을 불러오지 못했습니다.",
             }
@@ -582,7 +603,7 @@ class GenRankClient:
             "failed_regions": sorted(failed_regions),
             "week_start": observed_week,
             "week_changed": week_changed,
-            "week_refresh_history": list(self._week_refresh_history),
+            "week_refresh_history": self.get_week_refresh_history(override_key),
             "error_kind": "week_lag" if any_stale else ("partial" if failed_regions else None),
             "error_message": (
                 "일부 지역의 측정 주가 달라 최신 동일 주차 지역만 합산했습니다."
@@ -591,13 +612,17 @@ class GenRankClient:
             ),
         }
 
-    def list_cached_center_urls(self) -> list[str]:
-        """Return verified /e/{region}/{slug} paths discovered from healthy cached regional responses."""
+    def list_cached_center_urls(self, override_key: str | None = None) -> list[str]:
+        """Return verified /e/{region}/{slug} paths discovered from healthy cached regional responses for the active key."""
         urls: list[str] = []
         seen: set[str] = set()
+        prefix = f"{self._key_scope_id(self.resolve_api_key(override_key))}|"
         with self._cache_lock:
             entries = list(self._cache.items())
-        for url, entry in entries:
+        for cache_key, entry in entries:
+            if not cache_key.startswith(prefix):
+                continue
+            url = cache_key[len(prefix):]
             if "services-health-checkup--" not in url:
                 continue
             try:

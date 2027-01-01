@@ -402,7 +402,7 @@ class GenRankRadarHandler(BaseHTTPRequestHandler):
                     "service": "last-sip-genrank",
                     "auth_configured": bool(self.server.client.resolve_api_key(override_key)),
                     "base_url": self.server.client.config.get("base_url"),
-                    "week_refresh_count": len(self.server.client._week_refresh_history),
+                    "week_refresh_count": len(self.server.client.get_week_refresh_history(override_key)),
                 }
             )
             return

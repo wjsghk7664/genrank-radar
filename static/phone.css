@@ -1,0 +1,251 @@
+/* 마지막 한 모금 v7 — Dedicated Mobile Stylesheet (<= 760px: verified 320px, 360px, 375px, 390px, 430px)
+ *
+ * Mobile Information Hierarchy:
+ * 1. Slim 44px topbar -> 1-line title -> immediate interactive glass + both primary actions
+ *    (tilt-to-sip & 22:00 split-glass comparison) fit cleanly above the 360x740 mobile fold.
+ * 2. Synchronized 2-glass split comparison fits side-by-side with 0px horizontal overflow down to 320px.
+ * 3. All primary interactive tap targets maintain >= 44px touch height; AI evidence remains accessible via <details>.
+ */
+
+@media (max-width: 760px) {
+  .wrap {
+    padding: 0 12px;
+  }
+  .topbar-inner {
+    min-height: 42px;
+    padding: 5px 0;
+    gap: 6px;
+  }
+  .site-brand strong {
+    font-size: 1rem;
+  }
+  .site-brand span {
+    display: none;
+  }
+  .topbar-links {
+    gap: 6px 9px;
+    font-size: 0.76rem;
+  }
+  .topbar-links .hide-on-phone {
+    display: none;
+  }
+  .source-chip {
+    min-height: 28px;
+    padding: 2px 7px;
+    font-size: 0.72rem;
+  }
+
+  .status-banner {
+    margin: 5px 0 0;
+    padding: 5px 8px;
+    font-size: 0.72rem;
+    line-height: 1.32;
+    gap: 6px;
+  }
+  .status-banner .btn-compact {
+    min-height: 44px;
+    padding: 4px 9px;
+    font-size: 0.74rem;
+  }
+
+  .stage-hero {
+    padding: 6px 0 16px;
+  }
+  .stage-title-row {
+    margin-bottom: 5px;
+  }
+  .stage-title-row h1 {
+    font-size: 1.12rem;
+    line-height: 1.2;
+    margin-bottom: 2px;
+  }
+  .stage-subline {
+    font-size: 0.78rem;
+    line-height: 1.35;
+  }
+  .meta-stamp {
+    margin-top: 2px;
+    font-size: 0.71rem;
+    gap: 3px 6px;
+  }
+
+  /* Glass sits FIRST on mobile right above the fold, followed by hospital/time picker & prescription */
+  .glass-workspace {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .glass-column {
+    padding: 8px 9px 10px;
+  }
+  .glass-mode-tabs {
+    margin-bottom: 6px;
+  }
+  .glass-touch-zone {
+    width: 138px;
+    height: 164px;
+  }
+  .live-timer-pill {
+    margin-bottom: 4px;
+    padding: 5px 8px;
+  }
+  .live-timer-pill strong {
+    font-size: 0.92rem;
+  }
+  .glass-readout {
+    margin-top: 3px;
+    padding-top: 5px;
+  }
+  .glass-readout .big-clock {
+    font-size: 1.04rem;
+  }
+  .glass-readout .sub-clock {
+    font-size: 0.74rem;
+  }
+  .sip-counter {
+    margin-top: 2px;
+    font-size: 0.73rem;
+  }
+  .sip-controls {
+    margin-top: 6px;
+    gap: 5px;
+  }
+
+  /* Split-glass stays cleanly side-by-side even at 320px width */
+  .split-glass-grid {
+    gap: 7px;
+  }
+  .split-pane {
+    padding: 7px 6px 8px;
+  }
+  .split-hosp-name {
+    font-size: 0.73rem;
+  }
+  .split-cup-wrap {
+    width: 92px;
+    height: 112px;
+  }
+  .split-verdict {
+    font-size: 0.72rem;
+  }
+
+  .control-bar {
+    padding: 8px 9px;
+    margin: 8px 0 10px;
+    gap: 6px;
+  }
+  .schedule-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding-top: 6px;
+  }
+  .time-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    width: 100%;
+  }
+  .time-bar .bar-label {
+    grid-column: 1 / -1;
+    font-size: 0.74rem;
+    margin-bottom: 1px;
+  }
+  .time-pill {
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 0.76rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .date-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .date-input {
+    flex: 1 1 140px;
+  }
+  .booking-note {
+    display: none;
+  }
+  .booking-note.is-preview {
+    display: inline-block;
+    width: 100%;
+    color: var(--amber);
+    font-weight: 700;
+  }
+
+  .detail-column {
+    padding: 13px 12px;
+  }
+  .timeline-list li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .pass-grid {
+    grid-template-columns: 1fr;
+  }
+  .discovery-grid {
+    grid-template-columns: 1fr;
+  }
+  .tufte-row {
+    grid-template-columns: minmax(0, 1fr) 84px;
+  }
+  .tufte-track {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .tufte-src {
+    grid-column: 1 / -1;
+    text-align: left;
+    order: 4;
+  }
+
+  .action-strip {
+    flex-direction: column;
+  }
+  .action-strip .btn-primary,
+  .action-strip .btn-outline {
+    width: 100%;
+  }
+  .saved-pass-actions {
+    width: 100%;
+  }
+  .saved-pass-actions .btn-primary,
+  .saved-pass-actions .btn-outline {
+    flex: 1 1 auto;
+  }
+
+  /* Keep AI audit evidence accessible on mobile via native <details> */
+  .audit-table th.col-desktop-excerpt,
+  .audit-table td.col-desktop-excerpt {
+    display: none;
+  }
+  .audit-table th,
+  .audit-table td {
+    padding: 7px 5px;
+    font-size: 0.76rem;
+  }
+  .mobile-excerpt {
+    display: block;
+  }
+}
+
+/* Ultra-compact SE guard (320px width) */
+@media (max-width: 345px) {
+  .wrap {
+    padding: 0 9px;
+  }
+  .glass-touch-zone {
+    width: 138px;
+    height: 174px;
+  }
+  .split-cup-wrap {
+    width: 82px;
+    height: 100px;
+  }
+  .mode-tab-btn,
+  .sip-btn {
+    font-size: 0.73rem;
+    padding: 5px 6px;
+  }
+}

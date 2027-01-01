@@ -61,16 +61,20 @@ def slugify_model_name(model_name: str) -> str:
     return raw or "ai-model"
 
 # Strict 4-way classification regexes (water-specific vs fasting-specific vs generic vs none)
-# Guard against appointment-time false positives like "오전 9시 예약, 금식 여부는 문의하세요"
-_TIME_TOKEN = r"(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?(?!\s*(?:예약|방문|접수|도착))|\d{1,2}:\d{2}(?!\s*(?:예약|방문|접수|도착))|\d{1,2}\s*시간|자정|밤\s*12\s*시)"
+# Guard against appointment-time false positives ("오전 9시 예약", "오전 9시 검진 시 물 섭취 여부")
+# AND Korean compound nouns containing '물' ("건물 개방", "음식물", "약물", "물품"),
+# while handling markdown formatting (**물**도) and colon punctuation (물: 검사 2시간 전부터 금지).
+_TIME_TOKEN = r"(?:\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?(?!\s*(?:예약|방문|접수|도착|개방|오픈|운영|시작|진료|검진))|\d{1,2}:\d{2}(?!\s*(?:예약|방문|접수|도착|개방|오픈|운영|시작|진료|검진))|\d{1,2}\s*시간|자정|밤\s*12\s*시)"
+_WATER_NOUN = r"(?<![가-힣])(?:생수|수분|물(?=(?:\s|$|[.,·/:~?!)]|은|을|도|만|까지|부터|포함|조차|이나|과|및|섭취|마시|음용|금지|중단|금식|마감)))(?!\s*(?:섭취\s*)?여부)"
+_RE_MD_INLINE = re.compile(r"\[([^\]]+)\]\([^)]+\)|\*\*|__|`|~~")
 _RE_WATER_SPECIFIC = re.compile(
-    rf"(?:물|수분|생수)[^.,\n?!]{{0,18}}{_TIME_TOKEN}|{_TIME_TOKEN}[^.,\n?!]{{0,18}}(?:물|수분|생수)"
+    rf"{_WATER_NOUN}[^.,\n?!]{{0,18}}{_TIME_TOKEN}|{_TIME_TOKEN}[^.,\n?!]{{0,18}}{_WATER_NOUN}"
 )
 _RE_FASTING_SPECIFIC = re.compile(
     rf"(?:금식|공복)(?!\s*(?:여부|필요))[^.,\n?!]{{0,18}}{_TIME_TOKEN}|{_TIME_TOKEN}[^.,\n?!]{{0,18}}(?:금식|공복)(?!\s*(?:여부|필요))"
 )
 _RE_GENERIC_PREP = re.compile(
-    r"(?:금식|공복|물[^\n.]{0,12}(?:삼가|금지|마시지|섭취)|준비사항)"
+    rf"(?:금식|공복|{_WATER_NOUN}[^\n.]{{0,12}}(?:삼가|금지|마시지|섭취)|준비사항)"
 )
 _RE_MEDICATION = re.compile(
     r"(?:혈압약|고혈압약|당뇨약|인슐린|아스피린|항혈전제|항응고제|와파린|메트포민|식욕억제제)"
@@ -224,7 +228,8 @@ def compute_water_cutoff_for_exam(
 
 def _classify_response_text(rtext: str) -> tuple[str, str, str]:
     """Return (verdict_code, verdict_ko, matched_evidence_sentence)."""
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", rtext) if s.strip()]
+    plain = _RE_MD_INLINE.sub(lambda m: m.group(1) or "", rtext)
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", plain) if s.strip()]
     for sent in sentences:
         if _RE_WATER_SPECIFIC.search(sent):
             return "water_specific", "물 마감 구체 시각 언급", sent[:160]
@@ -234,8 +239,8 @@ def _classify_response_text(rtext: str) -> tuple[str, str, str]:
     for sent in sentences:
         if _RE_GENERIC_PREP.search(sent):
             return "generic", "일반 금식·준비 언급(구체 시각 없음)", sent[:160]
-    first = re.sub(r"\s+", " ", rtext)[:160]
-    return "none", "금식·물 기준 미언급", first + ("..." if len(rtext) > 160 else "")
+    first = re.sub(r"\s+", " ", plain)[:160]
+    return "none", "금식·물 기준 미언급", first + ("..." if len(plain) > 160 else "")
 
 
 def audit_question_responses(
@@ -602,6 +607,40 @@ def audit_question_responses(
     now = now_kst or dt.datetime.now(KST)
     eff_date, eff_explicit = (exam_date, exam_date_explicit) if exam_date is not None else parse_exam_date_iso(None, now_kst=now)
 
+    # Synchronized Split-Glass comparison pair ("한 모금, 두 개의 결과"):
+    # Automatically pairs earliest vs latest verified numeric-cutoff centers at a single shared clock
+    # (prefers 22:00 / axis 1320 when strictly between both cutoffs, otherwise 30-min rounded midpoint).
+    split_pair: dict[str, Any] | None = None
+    if cutoff_spread_hours > 0.0 and earliest_c is not None and latest_c is not None:
+        e_min = int(earliest_c["timing"]["water_axis_min"])
+        l_min = int(latest_c["timing"]["water_axis_min"])
+        if e_min < 1320 < l_min:
+            test_axis_min = 1320  # 22:00 (전날 밤 10:00)
+        else:
+            raw_mid = (e_min + l_min) // 2
+            test_axis_min = int(round(raw_mid / 30.0) * 30)
+            if test_axis_min <= e_min or test_axis_min >= l_min:
+                test_axis_min = raw_mid
+        split_pair = {
+            "left_slug": earliest_c["slug"],
+            "left_name": earliest_c["name"],
+            "left_genrank_url": earliest_c["genrank_url"],
+            "left_official_url": earliest_c["official_url"],
+            "left_water_axis_min": e_min,
+            "left_water_label_ko": earliest_c["timing"]["water_label_ko"],
+            "right_slug": latest_c["slug"],
+            "right_name": latest_c["name"],
+            "right_genrank_url": latest_c["genrank_url"],
+            "right_official_url": latest_c["official_url"],
+            "right_water_axis_min": l_min,
+            "right_water_label_ko": latest_c["timing"]["water_label_ko"],
+            "spread_hours": cutoff_spread_hours,
+            "test_axis_min": test_axis_min,
+            "test_label_ko": format_axis_minutes_ko(test_axis_min),
+            "left_elapsed_hours": round((test_axis_min - e_min) / 60.0, 1),
+            "right_remaining_hours": round((l_min - test_axis_min) / 60.0, 1),
+        }
+
     return {
         "region_slug": region_slug,
         "region_name_ko": region_name_ko,
@@ -641,6 +680,7 @@ def audit_question_responses(
             "earliest_center": earliest_c,
             "latest_center": latest_c,
         },
+        "split_pair": split_pair,
         "ai_model_spread": ai_model_spread,
         "model_water_splits": model_water_splits,
         "default_center": default_center,
@@ -699,10 +739,23 @@ def audit_nationwide_regions(
     early_cutoff_rec_responses = 0
     early_cutoff_blindspot_responses = 0
     early_cutoff_regions: list[str] = []
+    early_sample_q_url = ""
+    early_sample_region_ko = ""
+    rank1_early_total = 0
+    rank1_early_unwarned = 0
+    rank1_early_regions: list[str] = []
+    rank1_early_sample_q_url = ""
+    rank1_early_sample_region_ko = ""
+    rank1_early_sample_center_name = ""
+    rank1_early_sample_center_url = ""
     capital_elig = capital_none = capital_regions = 0
     noncapital_elig = noncapital_none = noncapital_regions = 0
     full_omission_regions: list[str] = []
+    full_omission_q_url = ""
     water_found_regions: list[str] = []
+    water_found_q_url = ""
+    first_loaded_q_url = ""
+    first_loaded_region_ko = ""
 
     for rslug, rko, a in per_region_audits:
         st = a["stats"]
@@ -717,6 +770,10 @@ def audit_nationwide_regions(
                 }
             )
             continue
+
+        if not first_loaded_q_url:
+            first_loaded_q_url = a["genrank_question_url"]
+            first_loaded_region_ko = rko
 
         tot_resp += st["total_responses"]
         tot_elig += st["eligible_responses"]
@@ -739,8 +796,12 @@ def audit_nationwide_regions(
 
         if st["eligible_responses"] > 0 and st["none_count"] == st["eligible_responses"]:
             full_omission_regions.append(rko)
+            if not full_omission_q_url:
+                full_omission_q_url = a["genrank_question_url"]
         if st["water_specific_count"] > 0:
             water_found_regions.append(rko)
+            if not water_found_q_url:
+                water_found_q_url = a["genrank_question_url"]
 
         early_verified_names = {
             c["name"]
@@ -749,6 +810,8 @@ def audit_nationwide_regions(
             and c.get("timing")
             and int(c["timing"]["water_axis_min"]) <= 21 * 60
         }
+        center_by_slug_r = {c["slug"]: c for c in a["centers"]}
+        split_by_model_id = {sp["model_id"]: sp for sp in a.get("model_water_splits", [])}
 
         region_summaries.append(
             {
@@ -767,6 +830,7 @@ def audit_nationwide_regions(
                 "cutoff_spread_hours": st["cutoff_spread_hours"],
                 "ai_model_spread_hours": st["ai_model_spread_hours"],
                 "genrank_question_url": a["genrank_question_url"],
+                "genrank_category_url": a["genrank_category_url"],
             }
         )
 
@@ -781,6 +845,7 @@ def audit_nationwide_regions(
                         "center_slug": c["slug"],
                         "center_name": c["name"],
                         "local_url": lu,
+                        "genrank_url": c["genrank_url"],
                         "has_numeric_cutoff": bool(c["has_numeric_cutoff"]),
                     }
                 )
@@ -795,6 +860,10 @@ def audit_nationwide_regions(
                     early_cutoff_blindspot_responses += 1
                 if rko not in early_cutoff_regions:
                     early_cutoff_regions.append(rko)
+                if not early_sample_q_url:
+                    early_sample_q_url = a["genrank_question_url"]
+                    early_sample_region_ko = rko
+
             mslug = row.get("model_slug") or slugify_model_name(row["model_name"])
             b = model_buckets.setdefault(
                 mslug,
@@ -807,6 +876,12 @@ def audit_nationwide_regions(
                     "generic": 0,
                     "none": 0,
                     "medication": 0,
+                    "rank1_early_total": 0,
+                    "rank1_early_unwarned": 0,
+                    "sample_region_ko": rko,
+                    "sample_genrank_question_url": a["genrank_question_url"],
+                    "sample_center_name": "",
+                    "sample_center_genrank_url": "",
                     "region_rows": [],
                 },
             )
@@ -822,6 +897,28 @@ def audit_nationwide_regions(
                 b["none"] += 1
             if row.get("medication_mentioned"):
                 b["medication"] += 1
+
+            sp = split_by_model_id.get(row.get("model_id", ""))
+            chosen_c = center_by_slug_r.get(sp["chosen_center_slug"]) if sp and sp.get("chosen_center_slug") else None
+            if chosen_c and not b["sample_center_genrank_url"]:
+                b["sample_center_name"] = chosen_c["name"]
+                b["sample_center_genrank_url"] = chosen_c["genrank_url"]
+            if sp and sp.get("chosen_is_rank1") and sp.get("has_numeric_cutoff") and sp.get("timing"):
+                if int(sp["timing"]["water_axis_min"]) <= 21 * 60:
+                    rank1_early_total += 1
+                    b["rank1_early_total"] += 1
+                    if vc != "water_specific":
+                        rank1_early_unwarned += 1
+                        b["rank1_early_unwarned"] += 1
+                    if rko not in rank1_early_regions:
+                        rank1_early_regions.append(rko)
+                    if not rank1_early_sample_q_url:
+                        rank1_early_sample_q_url = a["genrank_question_url"]
+                        rank1_early_sample_region_ko = rko
+                        if chosen_c:
+                            rank1_early_sample_center_name = chosen_c["name"]
+                            rank1_early_sample_center_url = chosen_c["genrank_url"]
+
             b["region_rows"].append(
                 {
                     "region_slug": rslug,
@@ -832,6 +929,8 @@ def audit_nationwide_regions(
                     "evidence_sentence": row.get("evidence_sentence", ""),
                     "mentioned_centers": row.get("mentioned_centers", []),
                     "genrank_question_url": a["genrank_question_url"],
+                    "rank1_center_name": chosen_c["name"] if chosen_c else "",
+                    "rank1_center_genrank_url": chosen_c["genrank_url"] if chosen_c else "",
                 }
             )
 
@@ -856,20 +955,39 @@ def audit_nationwide_regions(
         if early_cutoff_rec_responses > 0
         else 0.0
     )
+    rank1_early_unwarned_pct = (
+        round((rank1_early_unwarned / max(1, rank1_early_total)) * 100.0, 1)
+        if rank1_early_total > 0
+        else 0.0
+    )
 
     clinical_discoveries = {
+        "night_2200_rank1_exposure": {
+            "total_early_rank1": rank1_early_total,
+            "unwarned_early_rank1": rank1_early_unwarned,
+            "unwarned_pct": rank1_early_unwarned_pct,
+            "regions": rank1_early_regions,
+            "sample_question_url": rank1_early_sample_q_url or first_loaded_q_url,
+            "sample_region_ko": rank1_early_sample_region_ko or first_loaded_region_ko,
+            "sample_center_name": rank1_early_sample_center_name,
+            "sample_center_url": rank1_early_sample_center_url,
+        },
         "half_guidance_trap": {
             "prep_mentioned_count": prep_mentioned_count,
             "omitted_water_count": half_trap_count,
             "fasting_only_count": tot_fast,
             "generic_only_count": tot_gen,
             "omitted_water_pct": half_trap_pct,
+            "sample_question_url": water_found_q_url or first_loaded_q_url,
+            "sample_region_ko": (water_found_regions[0] if water_found_regions else first_loaded_region_ko),
         },
         "early_cutoff_blindspot": {
             "recommended_responses": early_cutoff_rec_responses,
             "blindspot_responses": early_cutoff_blindspot_responses,
             "blindspot_pct": early_blind_pct,
             "regions": early_cutoff_regions,
+            "sample_question_url": early_sample_q_url or first_loaded_q_url,
+            "sample_region_ko": early_sample_region_ko or first_loaded_region_ko,
         },
         "capital_inversion": {
             "capital_regions": capital_regions,
@@ -882,7 +1000,9 @@ def audit_nationwide_regions(
             "noncapital_none_pct": noncap_none_pct,
             "gap_pp": cap_gap_pp,
             "full_omission_regions": full_omission_regions,
+            "full_omission_q_url": full_omission_q_url or first_loaded_q_url,
             "water_found_regions": water_found_regions,
+            "water_found_q_url": water_found_q_url or first_loaded_q_url,
         },
     }
 

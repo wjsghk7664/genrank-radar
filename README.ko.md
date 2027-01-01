@@ -1,86 +1,71 @@
-# 마지막 한 모금 (`The Last Sip`) v6 — 검진 전날 밤 침대 머리맡 금식 시계 · 종이 처방표 (GenRank.com API v2)
+# 마지막 한 모금 (`The Last Sip`) v7 — 「한 모금, 두 개의 결과」 동시 기울이기 유리컵 & 검진 전날 종이 금식 처방표 (GenRank.com API v2)
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-- **서비스 소개**: **GenRank.com API v2** 전국 16개 지역 건강검진 실시간 데이터를 **검진 전날 밤 침대 머리맡 실시간 금식 시계, 저자극 야간 대기 화면, 인쇄용 종이 금식 처방표**로 바꿔 주는 서비스입니다. 예약 병원과 검진 시각을 고르면 1초 단위 물 마감 카운트다운, 오늘 밤 실제 마신 물 기록(`+150mL`), 부모님 큰글씨 약봉투 처방표 PNG(`1080×1350`), 냉장고 부착 1장 인쇄(`@media print`), D-7→당일 복귀 패스, 4단계 `.ics` 캘린더 알림까지 한 번에 제공합니다.
-- **라이브 배포**: https://genrank-radar.onrender.com · **출처**: `출처: GenRank.com`
-- **검증 증빙**: [모바일·데스크톱 화면 검증 (`docs/device.md`)](docs/device.md) · [81개 경로 라이브 SEO·OG PNG 검증 (`docs/url-check.json`)](docs/url-check.json)
+- **핵심 기능**: 페이지를 열자마자 한 번만 기울이면 — **「한 모금, 두 개의 결과」**가 **같은 `오전 9:00` 검진 · 같은 `오후 10:00` 시각**에 두 병원 유리컵을 나란히 기울입니다. 조기 마감 병원(`강남세브란스병원 헬스체크업`, 공식 `오후 9:00` 물 포함 금식)은 **`물 금지 봉인 (0mL)`** 붉은 인장과 빈 컵 노크음으로 막히고, 마감 여유가 남은 병원(`서울대학교병원 헬스케어시스템 강남센터`, 공식 8시간 물 금식 → `당일 오전 1:00`)은 **`-25mL`** 물줄기가 그대로 쏟아지며, **GenRank.com API v2** 실시간 AI 답변이 놓친 **같은 지역 4시간 물 마감 격차**를 10초 만에 체감할 수 있습니다. `내 병원 물 시계` 또는 예약 병원을 누르면 개인 실시간 1초 카운트다운, `+150mL` 수분 기록, 부모님 큰글씨 약봉투 PNG(`1080×1350`), 1페이지 냉장고 인쇄용 처방표(`static/print.css`), D-7→D-0 검진 패스, RFC 5545 `.ics` 캘린더 알림으로 바로 전환됩니다.
+- **라이브 서비스**: https://genrank-radar.onrender.com · **출처 표기**: `출처: GenRank.com`
+- **검증 문서**: [실제 Chrome 6-뷰포트 & 동시 기울이기 검증 (`docs/device.md`)](docs/device.md) · [Chrome 자동 검증 JSON (`docs/phone-audit.json`)](docs/phone-audit.json) · [81개 경로 SEO·OG PNG 검증 (`docs/url-check.json`)](docs/url-check.json)
 
-> **의료 안전 고지**: 예약 병원에서 받은 공식 안내문이 최우선입니다. 복용 중인 처방약은 임의로 중단하거나 변경하지 마세요.
+> **의료 안전 고지**: 두 병원 동시 기울이기 비교는 **체험용 비교**이며 내 저장 예약·수분 기록·캘린더를 변경하지 않습니다. 실제 금식은 항상 예약 병원의 공식 안내문이 최우선이며, 복용 중인 약물은 임의로 중단·변경하지 마세요.
 
 ---
 
-## 빠른 실행 및 자동 검증 (외부 패키지 설치 0개)
+## 빠른 실행 및 검증 (외부 패키지 의존성 0개)
 
-**Python 3.10+** 표준 라이브러리만으로 즉시 실행됩니다(`pip install` 불필요):
+**Python 3.10+** 표준 라이브러리만으로 실행됩니다(`pip install` 불필요):
 
 ```bash
-export GENRANK_API_KEY="your_genrank_api_v2_key"   # 선택: 미설정 시 오프라인 강남 데모 모드로 동작
-python server.py                                    # http://127.0.0.1:8787 에서 SSR 서버 실행
-python -m unittest discover -s tests -v             # 자동 회귀·보안·SEO 테스트 27건 전체 실행
+export GENRANK_API_KEY="your_genrank_api_v2_key"   # 선택: 미설정 시 강남 오프라인 데모(4건 응답) 실행
+python server.py                                    # http://127.0.0.1:8787 SSR 서버 기동
+python -m unittest discover -s tests -v             # 30개 단위·안전·정규식·SEO·장애주입 테스트 실행
+python tests/phone_audit.py                         # 실제 헤드리스 Chrome 320/360/375/390/430/1440px 검증
 ```
 
 ---
 
-## 호출하는 GenRank.com API v2 경로 목록 (서버 전용 호출)
+## GenRank.com API v2 호출 경로 및 자료별 직접 원본 링크
 
-모든 외부 API 호출은 브라우저에 키를 노출하지 않고 서버(`api/genrank_client.py`)에서만 `Authorization: Bearer <GENRANK_API_KEY>` 헤더로 수행합니다:
+모든 API 요청은 서버(`api/genrank_client.py`)에서만 `Authorization: Bearer <GENRANK_API_KEY>` 헤더로 실행됩니다(브라우저 JS 비노출 · 코드 미포함). 초기 SSR HTML 안의 모든 병원·지역 발견·AI 모델 행에는 실제 검증된 개별 `GenRank.com` 페이지 링크가 바로 붙습니다:
 
-| GenRank.com API v2 경로 | 호출 위치 | 역할 및 캐시 동작 |
+| GenRank.com API v2 / 공개 페이지 링크 | 호출·표시 위치 | 용도 및 캐시·링크 원칙 |
 |---|---|---|
-| `GET /api/v2/runs?language=ko&weeks=4` | `api/genrank_client.py` | 최신 발행 측정 주(`week_start`)를 단조 증가 방식으로 감지하고, 응답 스키마 검증 통과 시에만 캐시를 갱신합니다(장애 시 이전 정상 캐시 보존). |
-| `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` | `api/genrank_client.py` | 전국 16개 지역 건강검진 질문의 실시간 추천 병원과 응답(`response_text`, `status`)을 조회해 종이 처방표·주의 스탬프·전국 사각지대 실측을 생성합니다. |
+| `GET /api/v2/runs?language=ko&weeks=4` | `api/genrank_client.py` | 최신 공개 측정 주(`week_start`)를 단조 증가 방식으로 추적해 역행 덮어쓰기를 차단합니다. |
+| `GET /api/v2/questions/services-health-checkup--{region}/results?language=ko` | `api/genrank_client.py` | 전국 16개 지역 건강검진 AI 추천 답변을 조회하며 스키마 검증 통과 시에만 캐시를 갱신하고 장애 시 기존 정상 캐시를 보존합니다. |
+| `https://www.genrank.com/ko-kr/e/{entity_slug}` | `api/last_sip_pages.py` | 초기 HTML 6KB 이내 첫 화면, 동시 기울이기 두 컵 아래, 처방표 헤더, 병원 비교 목록에 병원명 링크(`강남세브란스병원 헬스체크업 · GenRank ↗`, `서울대병원 강남센터 · GenRank ↗`)를 직접 연결합니다. |
+| `https://www.genrank.com/ko-kr/q/services-health-checkup--{region}` | `api/last_sip_pages.py` | 모든 실측 발견 카드, AI 모델별 행, 원문 판정표 행 옆에 해당 지역 질문 원문 링크를 직접 연결합니다. |
+| `https://www.genrank.com/ko-kr/c/services-health-checkup/r/{region}` | `api/last_sip_pages.py` | 상단 출처 칩, 히어로 메타 스탬프, 지역 병원 목록에 지역 순위 페이지를 연결합니다. |
 
 ---
 
-## 주소별 동적 SEO · Open Graph 생성 구조
+## 외부 분리 CSS 아키텍처 및 실제 브라우저 검증
 
-모든 색인 가능 경로는 [`api/last_sip_pages.py`](api/last_sip_pages.py)의 중앙 함수 **`build_route_seo_meta()`**와 [`api/og_png.py`](api/og_png.py)의 **`render_glass_og_png()`**를 통해 경로마다 서로 다른 `<title>`, `<meta name="description">`, `<link rel="canonical">`, JSON-LD, 동적 PNG OG 이미지를 생성합니다:
+거대한 인라인 `<style>` 블록을 제거하고 역할별 4개 외부 CSS를 `<head>`에 직접 연결해 `<body>`가 약 `2,500자` 부근에서 바로 시작하며 모바일 반응형 코드를 명확하게 검증할 수 있습니다:
 
-| 경로 | 기능 | SEO · 캐시 정책 |
-|---|---|---|
-| `/` | 침대 머리맡 실시간 금식 시계, 야간 대기 모드, 수분 기록, 인쇄용 처방표, D-7→당일 패스 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `WebApplication` JSON-LD |
-| `/nationwide` | 전국 16개 지역 실측 사각지대 3대 발견 및 지역별 검증 표 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `Dataset` JSON-LD |
-| `/m/{model_slug}` | AI 응답원별 전국 지역 실측 기록 전용 페이지 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `WebPage` JSON-LD |
-| `/r/{region_slug}` | 전국 16개 지역별 검진 종이 처방표 및 병원 격차 비교 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `WebApplication` JSON-LD |
-| `/e/{region_slug}/{center_slug}` | 병원별 공식 물 마감 시각, 1차 출처 원문, 약물 안전 페이지 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · 미등록 슬러그 `404` |
-| `/q/services-health-checkup--{region}` | 질문별 응답 원문 판정표 (모든 행에 클릭 가능한 `GenRank.com` 링크 제공) | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `WebPage` JSON-LD |
-| `/evidence/{region_slug}` | 판정 기준, JSON 원장, 1차 병원 공식 URL 목록 | 색인 가능 SSR · 고유 `<title>`/`meta`/OG PNG · `Dataset` JSON-LD |
-| `/calendar/last-sip.ics` · `/card` | RFC 5545 UTC `Z` 4단계 `.ics` (`?stages=1`) 및 가족 링크 공유 카드 | `noindex, nofollow` · `private, no-store` · 만료 센터 `404` |
-| `/api/nationwide` · `/api/evidence/{region}` · `/api/health` | 기계 판독용 JSON 집계 피드 및 헬스 체크 | 서버 프록시(API 키 비노출) |
+- [`static/base.css`](static/base.css) — Editorial Monolith 종이 처방표 토큰(`#F6F2EA` 종이 바탕, `#FCFBF8` 처방지, `#181715` 잉크 대비 `16.04:1`~`17.31:1` WCAG AAA, `#1F6F7E` 물색, `#B83820` 마감 봉인, `#1D684A` 검증 배지), 동시 기울이기 2컵 레이아웃, 야간 저휘도 앰버 화면(`#141210` 바탕 · `#E5984B` 문자).
+- [`static/phone.css`](static/phone.css) (`media="(max-width: 760px)"`) — 모바일 전용(`320px`, `360px`, `375px`, `390px`, `430px`): 42px 슬림 상단바, 설명 문단 없이 `360×740` 첫 화면 안에 두 컵 동시 기울이기와 실행 버튼 배치, 4열 줄바꿈 시각 선택기, 모든 버튼 `>= 44px` 터치 영역, `<details class="mobile-excerpt">` 모바일 근거 보존.
+- [`static/wide.css`](static/wide.css) (`media="(min-width: 761px)"`) — 데스크톱 2단 비대칭 워크스페이스(`348px` 유리컵 체험 + 종이 처방표) 및 3열 실측 발견 그리드.
+- [`static/print.css`](static/print.css) (`media="print"`) — 1페이지 냉장고·침대 머리맡 부착 인쇄용 처방표.
 
----
-
-## 모바일·데스크톱 화면 완성도, 타이포그래피 및 실브라우저 검증
-
-흔한 파란 그라데이션·유리 상자·장식용 숫자 격자를 모두 걷어내고 **한국 대학병원 검진 전날 종이 금식 처방표** 톤으로 설계했으며, 새벽 잠결에 물을 마시는 사고를 막는 **저자극 호박색 야간 침대 시계 모드**(`#141210` 바탕 + `#E5984B` 앰버)를 함께 넣었습니다:
-
-| 모바일 첫 화면 (`360×740`, 2x DPR) | 모바일 유리컵 시계·수분 기록 (`360×740`) | 모바일 야간 침대 시계 모드 (`360×740`) |
+| 모바일 첫 화면 동시 기울이기 (`360×740`, 2×) | 모바일 기울임·봉인 체험 (`360×740`, 2×) | 모바일 내 병원 물 시계 (`360×740`, 2×) |
 | :---: | :---: | :---: |
-| ![모바일 첫 화면 360x740](docs/screenshots/mobile-360x740-home.png) | ![모바일 유리컵 시계 360x740](docs/screenshots/mobile-360x740-glass.png) | ![모바일 야간 침대 시계 360x740](docs/screenshots/mobile-360x740-bedside-night.png) |
+| ![모바일 첫 화면 동시 기울이기 360x740](docs/screenshots/mobile-360x740-home.png) | ![모바일 동시 기울이기 실행 360x740](docs/screenshots/mobile-360x740-split-2200.png) | ![모바일 내 병원 물 시계 360x740](docs/screenshots/mobile-360x740-glass.png) |
 
-![데스크톱 종이 처방표 워크스페이스 1440x900](docs/screenshots/desktop-1440x900-home.png)
-
-| 시각·반응형 설계 규격 | 실측 검증 결과 (`static/styles.css` · Chrome CDP) |
-|---|---|
-| **글꼴·위계·줄바꿈** | 본문 `16px`(`Pretendard` / `Noto Sans KR`), 제목 세리프(`Noto Serif KR` `clamp(1.24rem, 3.6vw, 1.92rem)`), 한국어 `word-break: keep-all`, 초 단위 카운트다운 떨림 방지 `tabular-nums lining-nums`. |
-| **색상·WCAG AAA 대비** | 면지 `#F6F2EA`, 처방표 시트 `#FCFBF8`, 인쇄 잉크 `#181715`(`>15:1` 대비), 플랫 미네랄 틸 `#1F6F7E` 수면, 붉은펜 `#B83820` 마감선·경고 스탬프, 임상 그린 `#1D684A` 검증 배지. |
-| **모바일 레이아웃·터치** | 헤드리스 Chrome CDP `320×568`, `360×740`, `390×844`, `430×932`, `1440×900` 실측: 전 구간 **가로 넘침 `0px`**, 모든 버튼·입력창 **터치 높이 `>= 44px`**, 콘솔 에러 `0건`, `@media print` 1장 냉장고 부착 인쇄 및 모바일 `<details>` 원문 보존. |
+![데스크톱 동시 기울이기 워크스페이스 1440x900](docs/screenshots/desktop-1440x900-split-2200.png)
 
 ---
 
-## 전국 16개 지역(96건) 실시간 교차 분석으로 찾아낸 3가지 사각지대
+## 전국 실측 데이터 교차 발견 (`api/protocol_audit.py`)
 
-[`api/protocol_audit.py`](api/protocol_audit.py)의 `audit_nationwide_regions()`가 실시간 `GenRank.com API v2` 응답(`2026-12-27`, `2026-53주차`)에서 매주 직접 산출하며, 모든 발견 카드 옆에 클릭 가능한 `GenRank.com` 원본 링크를 제공합니다:
-
-1. **‘반쪽 금식’의 함정 (`30 / 31건` · `96.8%`)**: 금식이나 검진 준비를 실제로 언급한 AI 답변 `31`건 중 **`30건(96.8%)`**이 정작 **‘마지막 물 마감 시각’**을 빠뜨렸습니다(금식 시간만 언급 `7`건 + 일반 언급 `23`건, 구체적 물 마감 안내 `1`건).
-2. **전날 밤 8~9시 조기 금수 병원 사각지대 (`24 / 25건` · `96.0%`)**: 공식 지침상 전날 오후 8~9시에 물을 끊어야 하는 조기 마감 병원(12~13시간 공복 · 자정/새벽 1시 마감 병원 대비 4~5시간 차이)을 추천한 **7개 지역(강남·영등포·수원·부산·대구·광주·제주) `25`건** 중 **`24건(96.0%)`**이 물 마감 시각을 경고하지 않았습니다.
-3. **수도권 안내 역전 현상 (`+18.8%p`)**: **수도권 9개 지역(`54`건)**의 완전 미언급률은 **`75.9%` (`41/54`, 분당은 `100%`)**로, **비수도권 7개 지역(`42`건) `57.1%` (`24/42`)**보다 오히려 **`+18.8%p`** 더 높았으며 전국 유일의 구체적 물 마감 안내 1건도 서울이 아닌 **광주**에서 나왔습니다.
+`audit_nationwide_regions()`가 동일 측정 주의 실시간 `GenRank.com API v2` 답변과 1차 검증 병원 공식 안내문(`data/hospital_protocols.json`)을 실시간 교차 계산합니다:
+- **범위 안내**: 로컬에서 `GENRANK_API_KEY` 미설정 시 강남 오프라인 데모 **4건 응답**(`seoul-gangnam`, `week_start: 2026-12-27`)으로 동작하며, 라이브 16개 지역(`week_start: 2026-12-27`, 6개 AI 모델, **유효 응답 96건**) 기준 아래 3대 발견을 산출합니다:
+  1. **밤 10시 1순위 추천 사각지대**: AI가 1순위로 추천한 병원이 오후 8~9시 조기 마감 기관인데 물 마감 시각 경고를 누락해 밤 10시에 이미 금수 구간에 들어가는 사례를 모델·지역별로 집계하고 해당 `/ko-kr/q/...`·`/ko-kr/e/...` 링크를 연결합니다.
+  2. **‘반쪽 금식’의 함정 (`30 / 31건` · `96.8%`, 라이브 16지역 기준)**: 금식·준비를 언급한 AI 답변조차 대부분 정작 물 마감 시각을 빠뜨립니다.
+  3. **수도권 안내 역전 현상 (`+18.8%p`, 라이브 16지역 기준)**: 수도권 9개 지역(`75.9%` 완전 미언급)이 비수도권 7개 지역(`57.1%`)보다 준비 안내를 더 많이 누락했습니다.
 
 ---
 
-## 핵심 기능 및 검증 요약
+## 경로별 동적 SEO · 안전장치 · 자동 검증 요약
 
-- **검진 전날 침대 머리맡 도구**: 1초 단위 실시간 마감 카운트다운, 드래그 유리컵(`250mL`/10모금), WebAudio 물소리, 기울기 수면 감지, 저자극 호박색 **야간 침대 시계 모드**, 병원·예약일별 **`+150mL` 실제 수분 기록기**(마감 경과 시 자동 잠금).
-- **가족 공유·재방문 루프**: 원탭 **부모님·가족 큰글씨 약봉투 처방표 PNG(`1080×1350`)**, 1장 **냉장고 부착 인쇄(`@media print`)**, **내 검진표 저장 패스**(D-Day 단계·수분 기록·체크리스트 `0/4~4/4`·마감 60분/15분 전 알림·GenRank 주차 변동 감시), RFC 5545 UTC `Z` 4단계 `.ics` 캘린더(`?stages=1`).
-- **의료 안전·안정성**: 분원 단위 1차 공식 지침 레지스트리(오후·대장내시경 임의 추정 금지, 약물 임의 중단 금지), API 키 비노출, 엄격한 CSP, **자동 회귀·장애주입·Python 3.10 AST·SEO 테스트 `27/27` 전원 통과**.
+- **색인 가능 SSR 경로**: `/`, `/nationwide`, `/m/{model_slug}`, `/r/{region_slug}`, `/e/{region_slug}/{center_slug}`, `/q/services-health-checkup--{region}`, `/evidence/{region_slug}` — 경로별 고유 `<title>`, `<meta description>`, `canonical`, JSON-LD, 고유 PNG OG 이미지(`/og/glass.png`) 동적 생성.
+- **개인 유틸리티 경로**: `/calendar/last-sip.ics`(`?stages=1` D-7/D-3/D-1/D-0 UTC `Z` 75바이트 폴딩) 및 `/card`(`noindex, nofollow`, `private, no-store`, 만료 센터 `404`).
+- **자동 검증**: **`30 / 30`** 단위·안전·정규식(`"건물 개방"`, `"음식물"`, `"약물"` 오탐 차단)·Python 3.10 AST 테스트(`tests/test_last_sip.py`) + **`tests/phone_audit.py`** 실제 Chrome 6-뷰포트 E2E 검증(`0px` 가로 넘침, 콘솔 오류 `0`건, 동시 비교 시 `localStorage` 격리, 센서 권한 거부 대응, `prefers-reduced-motion`).

@@ -1,0 +1,17 @@
+/* 마지막 한 모금 v7 — Desktop & Tablet Stylesheet (>= 761px, verified 1440x900) */
+
+@media (min-width: 761px) {
+  .glass-workspace {
+    grid-template-columns: 348px minmax(0, 1fr);
+    gap: 22px;
+  }
+  .discovery-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pass-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tufte-row {
+    grid-template-columns: minmax(190px, 1.4fr) minmax(80px, 1fr) 92px 156px;
+  }
+}

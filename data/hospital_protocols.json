@@ -11,16 +11,12 @@
       "match_keywords": ["kmi", "한국의학연구소"],
       "exclude_keywords": [],
       "official_url": "https://www.kmi.or.kr/CHKINFO/NOTE",
-      "official_quote": "오전 예약자는 검진 전날 오후 8시 전까지 가벼운 식사를 마치고 그 이후부터 물·껌·사탕·담배를 포함해 금식합니다. 오후 예약자는 전날 밤 12시 전까지 가벼운 식사 후 금식합니다.",
-      "am_rule_type": "exact_clock",
-      "am_dinner_min": 1200,
-      "am_water_min": 1200,
-      "am_summary": "전날 오후 8:00 이후 물 포함 금식",
-      "pm_rule_type": "exact_clock",
-      "pm_dinner_min": 1440,
-      "pm_water_min": 1440,
-      "pm_summary": "전날 자정(24:00) 이후 물 포함 금식",
-      "exam_scope": "일반·종합건강검진 기준 (대장내시경 별도 안내 확인)"
+      "official_quote": "오전 예약자는 검진 전날 오후 8시 이전 가벼운 식사를 안내하며, 공복 유지 및 물·껌·사탕·담배 제한은 별도 유의사항을 따릅니다. 정확한 물 섭취 종료 시각은 지점·검사항목별 예약 안내문에서 최종 확인하세요.",
+      "am_rule_type": "conditional",
+      "am_summary": "전날 오후 8시 이전 식사 안내 (정확한 물 종료 시각은 지점 예약 안내문 확인 필요)",
+      "pm_rule_type": "conditional",
+      "pm_summary": "전날 자정 이전 식사 안내 (정확한 물 종료 시각은 지점 예약 안내문 확인 필요)",
+      "exam_scope": "조건형 원문 확인 (식사 마감과 물 제한이 별도 기술되어 숫자 물 마감 시각을 단정하지 않음)"
     },
     {
       "id": "gangnam_severance",

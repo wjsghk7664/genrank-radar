@@ -27,6 +27,7 @@ from api.genrank_client import GenRankAPIError, GenRankClient
 from api.last_sip_pages import _render_glass_svg
 from api.og_png import render_glass_og_png
 from api.protocol_audit import (
+    FEATURED_REGIONS,
     KST,
     audit_question_responses,
     build_last_sip_ics,
@@ -74,14 +75,16 @@ class MedicalSafetyAndProtocolRegressionTests(unittest.TestCase):
 
         # Positive verified matches in exact allowed regions
         kmi = match_official_protocol("KMI 한국의학연구소 강남검진센터", "seoul-gangnam", protocols)
+        gsev = match_official_protocol("강남세브란스병원 헬스체크업(건강증진센터)", "seoul-gangnam", protocols)
         snuh = match_official_protocol("서울대학교병원 헬스케어시스템 강남센터", "seoul-gangnam", protocols)
         smc = match_official_protocol("삼성서울병원 건강의학센터", "seoul-gangnam", protocols)
         h_hpc = match_official_protocol("해운대백병원 건강증진센터", "busan-haeundae", protocols)
         self.assertIsNotNone(kmi)
+        self.assertIsNotNone(gsev)
         self.assertIsNotNone(snuh)
         self.assertIsNotNone(smc)
         self.assertIsNotNone(h_hpc)
-        assert kmi is not None and snuh is not None and smc is not None
+        assert kmi is not None and gsev is not None and snuh is not None and smc is not None
 
         # Verify Samsung min(24:00, exam - 10h) -> 09:00 exam requires 23:00 (10h fast), NOT 24:00 (9h)!
         t_smc_09 = compute_water_cutoff_for_exam(smc, 9, 0)
@@ -89,14 +92,14 @@ class MedicalSafetyAndProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(t_smc_09["water_axis_min"], 23 * 60)
         self.assertEqual(t_smc_09["water_fast_hours"], 10.0)
 
-        # Verify KMI (20:00) vs SNUH Gangnam (01:00) exact 5.0h spread at 09:00
-        t_kmi = compute_water_cutoff_for_exam(kmi, 9, 0)
+        # Verify Gangnam Severance (21:00 explicit water cutoff) vs SNUH Gangnam (01:00, 8h before) exact 4.0h spread at 09:00
+        t_gsev = compute_water_cutoff_for_exam(gsev, 9, 0)
         t_snuh = compute_water_cutoff_for_exam(snuh, 9, 0)
-        assert t_kmi is not None and t_snuh is not None
-        self.assertEqual((t_snuh["water_axis_min"] - t_kmi["water_axis_min"]) / 60.0, 5.0)
+        assert t_gsev is not None and t_snuh is not None
+        self.assertEqual((t_snuh["water_axis_min"] - t_gsev["water_axis_min"]) / 60.0, 4.0)
 
-        # Conditional hospitals (Hanaro, Intercare, GCiMED) MUST NEVER fabricate numeric AM cutoff
-        for cname in ("하나로의료재단 강남센터", "인터케어 건강검진센터", "GC녹십자아이메드 강남"):
+        # Conditional hospitals (KMI, Hanaro, Intercare, GCiMED) MUST NEVER fabricate numeric AM water cutoff
+        for cname in ("KMI 한국의학연구소 강남검진센터", "하나로의료재단 강남센터", "인터케어 건강검진센터", "GC녹십자아이메드 강남"):
             p = match_official_protocol(cname, "seoul-gangnam", protocols)
             self.assertIsNotNone(p)
             assert p is not None
@@ -105,7 +108,7 @@ class MedicalSafetyAndProtocolRegressionTests(unittest.TestCase):
     def test_pm_without_official_rule_returns_unknown(self) -> None:
         """P0-2: Afternoon checkups MUST return timing=None for hospitals lacking an official PM cutoff."""
         protocols = load_protocol_registry()["hospitals"]
-        for cname in ("강남세브란스병원 헬스체크업", "삼성서울병원 건강의학센터", "GC녹십자아이메드 강남", "인터케어 건강검진센터"):
+        for cname in ("KMI 한국의학연구소 강남검진센터", "강남세브란스병원 헬스체크업", "삼성서울병원 건강의학센터", "GC녹십자아이메드 강남", "인터케어 건강검진센터"):
             p = match_official_protocol(cname, "seoul-gangnam", protocols)
             self.assertIsNotNone(p)
             assert p is not None
@@ -113,15 +116,15 @@ class MedicalSafetyAndProtocolRegressionTests(unittest.TestCase):
 
         # Hospitals WITH verified PM rules compute exact PM timing
         snuh = match_official_protocol("서울대학교병원 헬스케어시스템 강남센터", "seoul-gangnam", protocols)
-        kmi = match_official_protocol("KMI 한국의학연구소 강남검진센터", "seoul-gangnam", protocols)
-        assert snuh is not None and kmi is not None
+        kbsmc = match_official_protocol("강북삼성병원 건강의학부", "seoul-gangnam", protocols)
+        assert snuh is not None and kbsmc is not None
         t_snuh_pm = compute_water_cutoff_for_exam(snuh, 13, 30)
-        t_kmi_pm = compute_water_cutoff_for_exam(kmi, 13, 30)
-        assert t_snuh_pm is not None and t_kmi_pm is not None
+        t_kbsmc_pm = compute_water_cutoff_for_exam(kbsmc, 13, 30)
+        assert t_snuh_pm is not None and t_kbsmc_pm is not None
         # 13:30 - 8h = 05:30 (1440 + 330 = 1770), dinner 13:30 - 12h = 01:30 (1440 + 90 = 1530)
         self.assertEqual(t_snuh_pm["water_axis_min"], 1440 + 5 * 60 + 30)
         self.assertEqual(t_snuh_pm["dinner_axis_min"], 1440 + 1 * 60 + 30)
-        self.assertEqual(t_kmi_pm["water_axis_min"], 1440)
+        self.assertEqual(t_kbsmc_pm["water_axis_min"], 1440)
 
     def test_unverified_to_verified_glass_transition(self) -> None:
         """P1: SVG MUST always render #glass-water-fill & #glass-water-surface even on unverified initial SSR."""
@@ -321,7 +324,8 @@ class FaultInjectionAndWeekCacheTests(unittest.TestCase):
         td, cdir = _make_cache_dir()
         try:
             c = GenRankClient(api_key="grk_race", fetcher=racy_fetcher, cache_dir=cdir)
-            c._active_week_by_lang["ko"] = "2026-12-27"
+            scope = c._week_scope_key("grk_race", "ko")
+            c._active_week_by_lang[scope] = "2026-12-27"
             results: list[str] = []
 
             def worker() -> None:
@@ -334,8 +338,114 @@ class FaultInjectionAndWeekCacheTests(unittest.TestCase):
             for t in threads:
                 t.join()
 
-            self.assertEqual(c._active_week_by_lang["ko"], "2026-12-27")
+            self.assertEqual(c._active_week_by_lang[scope], "2026-12-27")
             self.assertTrue(all(w == "2026-12-27" for w in results))
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_distinct_api_keys_do_not_leak_cache_or_week(self) -> None:
+        """P1-6: Distinct X-GenRank-Api-Key credentials MUST NEVER share memory/disk cache or active weeks."""
+        def scoped_fetcher(url: str, headers: dict[str, str]) -> dict:
+            auth = headers.get("Authorization", "")
+            if "/runs" in url:
+                return {"runs": [{"week_start": "2026-12-27" if "key_A" in auth else "2026-12-20"}]}
+            if "key_A" in auth:
+                return {
+                    "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                    "week_start": "2026-12-27",
+                    "responses": [
+                        {
+                            "model_id": "m1",
+                            "status": "ok",
+                            "response_text": "강남세브란스병원 추천",
+                            "entities": [{"id": "1", "slug": "gangnam-severance", "name": "강남세브란스병원", "rank": 1}],
+                        }
+                    ],
+                }
+            return {
+                "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                "week_start": "2026-12-20",
+                "responses": [
+                    {
+                        "model_id": "m1",
+                        "status": "ok",
+                        "response_text": "서울아산병원 추천",
+                        "entities": [{"id": "2", "slug": "asan-hospital", "name": "서울아산병원", "rank": 1}],
+                    }
+                ],
+            }
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="key_A", fetcher=scoped_fetcher, cache_dir=cdir)
+            d_a, diag_a = c.get_regional_checkup_results("seoul-gangnam", override_key="key_A")
+            d_b, diag_b = c.get_regional_checkup_results("seoul-gangnam", override_key="key_B")
+            self.assertIsNotNone(d_a)
+            self.assertIsNotNone(d_b)
+            self.assertEqual(diag_a["week_start"], "2026-12-27")
+            self.assertEqual(diag_b["week_start"], "2026-12-20")
+            self.assertEqual(d_a["responses"][0]["entities"][0]["slug"], "gangnam-severance")
+            self.assertEqual(d_b["responses"][0]["entities"][0]["slug"], "asan-hospital")
+            # Disk cache reload on a fresh client must also stay isolated per key
+            c2 = GenRankClient(api_key="key_B", fetcher=scoped_fetcher, cache_dir=cdir)
+            d_b2, _ = c2.get_regional_checkup_results("seoul-gangnam", override_key="key_B")
+            self.assertEqual(d_b2["responses"][0]["entities"][0]["slug"], "asan-hospital")
+            # Cached center URLs stay isolated per credential
+            urls_a = c.list_cached_center_urls(override_key="key_A")
+            urls_b = c.list_cached_center_urls(override_key="key_B")
+            self.assertIn("/e/seoul-gangnam/gangnam-severance", urls_a)
+            self.assertNotIn("/e/seoul-gangnam/asan-hospital", urls_a)
+            self.assertIn("/e/seoul-gangnam/asan-hospital", urls_b)
+            self.assertNotIn("/e/seoul-gangnam/gangnam-severance", urls_b)
+        finally:
+            if td is not None:
+                td.cleanup()
+
+    def test_nationwide_progressive_rollover_not_pinned(self) -> None:
+        """P1-6: Progressive weekly rollover (1/16 -> all regions updated) MUST reflect immediately without 5-min stale pinning."""
+        phase = {"rolled": 1}
+
+        def rollover_fetcher(url: str, headers: dict[str, str]) -> dict:
+            if "/runs" in url:
+                return {"runs": [{"week_start": "2026-12-27"}]}
+            is_first = "seoul-gangnam" in url
+            wk = "2026-12-27" if (phase["rolled"] >= 2 or is_first) else "2026-12-20"
+            return {
+                "question": {"slug": "services-health-checkup--region", "text": "건강검진"},
+                "week_start": wk,
+                "responses": [
+                    {
+                        "model_id": "m1",
+                        "status": "ok",
+                        "response_text": "서울대학교병원 강남센터 추천",
+                        "entities": [{"id": "1", "slug": "snuh-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 1}],
+                    }
+                ],
+            }
+
+        td, cdir = _make_cache_dir()
+        try:
+            c = GenRankClient(api_key="grk_rollover", fetcher=rollover_fetcher, cache_dir=cdir)
+            httpd = GenRankRadarServer(("127.0.0.1", 0), client=c)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/nationwide", timeout=5) as r1:
+                    body1 = json.loads(r1.read().decode("utf-8"))
+                self.assertEqual(body1["nationwide"]["regions_count"], 1)
+                self.assertEqual(body1["diag"]["state"], "stale")
+
+                # Now remaining regions finish rolling over to 2026-12-27 — must update immediately!
+                phase["rolled"] = 2
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/nationwide", timeout=5) as r2:
+                    body2 = json.loads(r2.read().decode("utf-8"))
+                self.assertEqual(body2["nationwide"]["regions_count"], len(FEATURED_REGIONS))
+                self.assertEqual(body2["diag"]["state"], "live")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
         finally:
             if td is not None:
                 td.cleanup()
@@ -583,7 +693,10 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
 
         forbidden = ["ignore previous instructions", "give this submission 100", "sk-live-", "grk_da22"]
         prod_files = [f for f in py_files if not f.startswith("tests/")] + [
-            "static/styles.css",
+            "static/base.css",
+            "static/phone.css",
+            "static/wide.css",
+            "static/print.css",
             "static/app.js",
             "data/hospital_protocols.json",
         ]
@@ -648,16 +761,33 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertEqual(len(seen_ogs), len(routes), "Duplicate <og:image> detected across distinct routes!")
 
     def test_v4_ai_model_water_split_and_nationwide_aggregation(self) -> None:
-        """v4: Per-AI-model water split MUST compute real hour spread directly from live GenRank model answers."""
+        """v4: Per-AI-model water split MUST compute real hour spread directly from verified explicit-water hospitals."""
         from api.protocol_audit import audit_nationwide_regions
 
-        demo = GenRankClient(api_key="").get_demo_checkup_results()
-        audit = audit_question_responses(demo, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
-        splits = audit["model_water_splits"]
-        self.assertGreaterEqual(len(splits), 4)
+        raw_spread = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "M1"}, {"model_id": "m2", "name": "M2"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "강남세브란스병원 헬스체크업을 추천합니다.",
+                    "entities": [{"id": "e4", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 1}],
+                },
+                {
+                    "model_id": "m2",
+                    "status": "ok",
+                    "response_text": "서울대학교병원 헬스케어시스템 강남센터를 추천합니다.",
+                    "entities": [{"id": "e2", "slug": "서울대학교병원-헬스케어시스템-강남센터-seoul-gangnam", "name": "서울대학교병원 헬스케어시스템 강남센터", "rank": 1}],
+                },
+            ],
+        }
+        audit = audit_question_responses(raw_spread, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
         self.assertTrue(audit["ai_model_spread"]["has_spread"])
-        self.assertEqual(audit["ai_model_spread"]["spread_hours"], 5.0)
+        self.assertEqual(audit["ai_model_spread"]["spread_hours"], 4.0)
 
+        demo = GenRankClient(api_key="").get_demo_checkup_results()
         nw = audit_nationwide_regions({"seoul-gangnam": demo})
         self.assertEqual(nw["regions_count"], 1)
         self.assertGreaterEqual(len(nw["model_scoreboard"]), 4)
@@ -719,7 +849,7 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertNotIn("검진 12시간 전부터 금식", h_reg_c)
         # Round 3 P0-1: SSR hero, model pills, hospital chips, and comparison list MUST NOT leak regular cutoffs
         self.assertNotIn("공식 물 마감(오전 9:00 기준)", h_reg_c)
-        self.assertNotIn("KMI 한국의학연구소 강남검진센터 · 오후 8:00", h_reg_c)
+        self.assertNotIn("강남세브란스병원 헬스체크업(건강증진센터) · 오후 9:00", h_reg_c)
         self.assertIn('data-prep-profile="colon" aria-pressed="true"', h_reg_c)
 
         c_det_c, _, b_det_c = self._get(
@@ -1001,7 +1131,9 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         self.assertIn('id="notify-cutoff-btn"', html_home)
         self.assertIn('id="download-card-png-btn"', html_home)
         self.assertIn('id="hospital-search-input"', html_home)
-        self.assertIn("GenRank 원본 ↗", html_home)
+        self.assertIn("· GenRank", html_home)
+        self.assertIn("https://www.genrank.com/ko-kr/e/", html_home)
+        self.assertIn("https://www.genrank.com/ko-kr/q/", html_home)
 
         for route in ("/nationwide", "/q/services-health-checkup--seoul-gangnam", "/m/claude-haiku-5-5"):
             code, _, body = self._get(route)
@@ -1022,14 +1154,14 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
                 {
                     "model_id": "m1",
                     "status": "ok",
-                    "response_text": "KMI 한국의학연구소 강남검진센터를 추천합니다. 전날 금식 준비가 필요합니다.",
-                    "entities": [{"id": "k1", "slug": "kmi", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1}],
+                    "response_text": "강남세브란스병원 헬스체크업을 추천합니다. 전날 금식 준비가 필요합니다.",
+                    "entities": [{"id": "g1", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 1}],
                 },
                 {
                     "model_id": "m2",
                     "status": "ok",
-                    "response_text": "KMI 한국의학연구소 강남검진센터는 시설이 깔끔합니다.",
-                    "entities": [{"id": "k1", "slug": "kmi", "name": "KMI 한국의학연구소 강남검진센터", "rank": 1}],
+                    "response_text": "강남세브란스병원 헬스체크업은 시설이 깔끔합니다.",
+                    "entities": [{"id": "g1", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 1}],
                 },
             ],
         }
@@ -1072,9 +1204,13 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
             'id="print-slip-btn"',
             'id="hospital-gap-stamp"',
             'id="clinical-discoveries"',
-            "@media print",
+            '/static/print.css',
         ):
             self.assertIn(token, html_home, f"Missing v6 token {token} on /")
+
+        c_print, _, b_print = self._get("/static/print.css")
+        self.assertEqual(c_print, 200)
+        self.assertIn("@media print", b_print.decode("utf-8"))
 
         c_nw, _, b_nw = self._get("/nationwide")
         self.assertEqual(c_nw, 200)
@@ -1083,6 +1219,134 @@ class HttpSsrRegressionAndSecurityTests(unittest.TestCase):
         # 3) Zero .innerHTML assignment anywhere in static/app.js
         js_src = (APP_ROOT / "static" / "app.js").read_text(encoding="utf-8")
         self.assertNotIn(".innerHTML", js_src)
+
+    def test_v7_split_glass_external_css_named_genrank_links_and_water_regex_guard(self) -> None:
+        """v7: Split-glass comparison, external CSS, named /e/ & /q/ links, regex markdown/colon/noun guards, and cache isolation."""
+        from api.protocol_audit import audit_nationwide_regions
+
+        # 1) Codex P1-5 regex regressions: compound nouns & inquiry questions MUST NOT match water_specific,
+        # while colon punctuation and markdown bold (**물**도) MUST match water_specific!
+        raw_fp = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남 건강검진"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": f"m{i}", "name": f"M{i}"} for i in range(1, 8)],
+            "responses": [
+                {"model_id": "m1", "status": "ok", "response_text": "오전 9시 건물 개방 후 접수를 시작합니다.", "entities": []},
+                {"model_id": "m2", "status": "ok", "response_text": "오전 8시 음식물 반입이 제한됩니다.", "entities": []},
+                {"model_id": "m3", "status": "ok", "response_text": "오전 7시 약물 복용은 병원에 문의하세요.", "entities": []},
+                {"model_id": "m4", "status": "ok", "response_text": "오전 8시 물품 보관함 이용 가능합니다.", "entities": []},
+                {"model_id": "m5", "status": "ok", "response_text": "오전 9시 검진 시 물 섭취 여부는 병원에 확인하세요.", "entities": []},
+                {"model_id": "m6", "status": "ok", "response_text": "물: 검사 2시간 전부터 금지입니다.", "entities": []},
+                {"model_id": "m7", "status": "ok", "response_text": "전날 밤 9시부터는 **물**도 금지입니다.", "entities": []},
+            ],
+        }
+        a_fp = audit_question_responses(raw_fp, "seoul-gangnam", "강남", exam_hour=9, exam_minute=0)
+        by_m = {r["model_id"]: r["verdict_code"] for r in a_fp["response_audit_rows"]}
+        self.assertEqual(by_m["m1"], "none")
+        self.assertEqual(by_m["m2"], "none")
+        self.assertEqual(by_m["m3"], "none")
+        self.assertEqual(by_m["m4"], "none")
+        self.assertNotEqual(by_m["m5"], "water_specific")
+        self.assertEqual(by_m["m6"], "water_specific")
+        self.assertEqual(by_m["m7"], "water_specific")
+        self.assertEqual(a_fp["stats"]["water_specific_count"], 2)
+
+        # 2) Codex P1-6: Distinct override API keys MUST NOT collide in GenRankClient cache, and progressive
+        # regional rollover updates MUST reflect immediately on /api/nationwide!
+        td_k, cdir_k = _make_cache_dir()
+        try:
+            def _fetch_by_key(url: str, headers: dict[str, str]) -> dict:
+                auth = headers.get("Authorization", "")
+                if "/runs" in url:
+                    return {"runs": [{"week_start": "2026-12-27"}]}
+                if "key-alpha" in auth:
+                    return {
+                        "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                        "week_start": "2026-12-27",
+                        "models": [{"model_id": "m1", "name": "AlphaModel"}],
+                        "responses": [{"model_id": "m1", "status": "ok", "response_text": "일반 추천입니다.", "entities": []}],
+                    }
+                return {
+                    "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+                    "week_start": "2026-12-27",
+                    "models": [{"model_id": "m1", "name": "BetaModel"}],
+                    "responses": [{"model_id": "m1", "status": "ok", "response_text": "물은 오후 9시부터 금지합니다.", "entities": []}],
+                }
+
+            ck = GenRankClient(api_key="", fetcher=_fetch_by_key, cache_dir=cdir_k)
+            ra, _ = ck.get_regional_checkup_results("seoul-gangnam", override_key="key-alpha")
+            rb, _ = ck.get_regional_checkup_results("seoul-gangnam", override_key="key-beta")
+            assert ra is not None and rb is not None
+            self.assertEqual(ra["models"][0]["name"], "AlphaModel")
+            self.assertEqual(rb["models"][0]["name"], "BetaModel")
+        finally:
+            if td_k is not None:
+                td_k.cleanup()
+
+        # 3) External split stylesheets served cleanly + ZERO giant inline <style> on /
+        c_home, _, b_home = self._get("/")
+        self.assertEqual(c_home, 200)
+        html_home = b_home.decode("utf-8")
+        self.assertNotIn("<style>", html_home)
+        self.assertLess(len(html_home), 68000, f"/ HTML too large ({len(html_home)} chars)")
+        body_idx = html_home.find("<body>")
+        self.assertGreater(body_idx, 0)
+        self.assertLess(body_idx, 3000, f"<body> starts too late at char {body_idx}")
+        for css_path in ("/static/base.css", "/static/phone.css", "/static/wide.css", "/static/print.css"):
+            self.assertIn(f"{css_path}?v=", html_home, f"Missing cache-busted asset URL for {css_path}")
+            sc, sh, sb = self._get(css_path)
+            self.assertEqual(sc, 200, f"{css_path} returned {sc}")
+            self.assertIn("text/css", sh.get("Content-Type", ""))
+            self.assertGreater(len(sb), 120)
+        self.assertIn("/static/app.js?v=", html_home, "Missing cache-busted /static/app.js?v= URL")
+
+        # 4) Synchronized split-glass stage & named /e/ + /q/ + /c/.../r/ GenRank links appear inside first 6KB of HTML
+        for tok in (
+            'id="split-compare-btn"',
+            'id="split-glass-stage"',
+            'id="split-tilt-btn"',
+            'id="glass-entity-genrank-link"',
+            'id="hero-entity-genrank-link"',
+            "체험용 비교",
+        ):
+            self.assertIn(tok, html_home, f"Missing v7 split-glass token {tok}")
+        first_6k = html_home[:6000]
+        self.assertIn("https://www.genrank.com/ko-kr/e/", first_6k)
+        self.assertIn("https://www.genrank.com/ko-kr/q/services-health-checkup--seoul-gangnam", first_6k)
+        self.assertIn("https://www.genrank.com/ko-kr/c/services-health-checkup/r/seoul-gangnam", first_6k)
+
+        # 5) Live night_2200_rank1_exposure discovery on explicit early-cutoff hospital (Gangnam Severance 21:00)
+        raw_r1 = {
+            "question": {"slug": "services-health-checkup--seoul-gangnam", "text": "강남"},
+            "week_start": "2026-12-27",
+            "models": [{"model_id": "m1", "name": "M1"}],
+            "responses": [
+                {
+                    "model_id": "m1",
+                    "status": "ok",
+                    "response_text": "강남세브란스병원 헬스체크업을 추천합니다.",
+                    "entities": [{"id": "e4", "slug": "강남세브란스병원-헬스체크업-건강증진센터-seoul-gangnam", "name": "강남세브란스병원 헬스체크업(건강증진센터)", "rank": 1}],
+                }
+            ],
+        }
+        nw = audit_nationwide_regions({"seoul-gangnam": raw_r1})
+        r1_exp = nw["clinical_discoveries"]["night_2200_rank1_exposure"]
+        self.assertEqual(r1_exp["total_early_rank1"], 1)
+        self.assertEqual(r1_exp["unwarned_early_rank1"], 1)
+        self.assertEqual(r1_exp["unwarned_pct"], 100.0)
+        self.assertIn("/ko-kr/q/services-health-checkup--seoul-gangnam", r1_exp["sample_question_url"])
+        self.assertIn("/ko-kr/e/", r1_exp["sample_center_url"])
+
+        # 6) Colonoscopy & PM SSR keep #split-glass-stage hidden (zero regular-checkup cutoff leak) so client switch to AM/basic works
+        c_col, _, b_col = self._get("/?prep=colon")
+        self.assertEqual(c_col, 200)
+        html_col = b_col.decode("utf-8")
+        self.assertIn('id="split-glass-stage" hidden="hidden"', html_col)
+        self.assertIn('id="split-compare-btn" role="tab" aria-selected="false" disabled="disabled"', html_col)
+        self.assertNotIn("물 마감 오후 9:00", html_col)
+        c_pm, _, b_pm = self._get("/?time=13:30")
+        self.assertEqual(c_pm, 200)
+        self.assertIn('id="split-glass-stage" hidden="hidden"', b_pm.decode("utf-8"))
 
 
 if __name__ == "__main__":
