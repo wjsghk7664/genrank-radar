@@ -1,5 +1,5 @@
 {
-  "base_url": "http://127.0.0.1:57266",
+  "base_url": "https://genrank-radar.onrender.com",
   "viewports": [
     {
       "route": "/",
@@ -11,11 +11,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 714,
-      "splitTiltBottom": 780,
-      "splitBtnBottom": 360,
-      "singleBtnBottom": 360,
-      "visibleButtons": 40,
+      "splitGridBottom": 602,
+      "splitTiltBottom": 668,
+      "splitBtnBottom": 247,
+      "singleBtnBottom": 247,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -32,7 +32,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     },
     {
@@ -45,11 +45,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 664,
-      "splitTiltBottom": 730,
-      "splitBtnBottom": 343,
-      "singleBtnBottom": 343,
-      "visibleButtons": 40,
+      "splitGridBottom": 552,
+      "splitTiltBottom": 618,
+      "splitBtnBottom": 231,
+      "singleBtnBottom": 231,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -66,7 +66,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     },
     {
@@ -79,11 +79,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 650,
-      "splitTiltBottom": 716,
-      "splitBtnBottom": 343,
-      "singleBtnBottom": 343,
-      "visibleButtons": 40,
+      "splitGridBottom": 537,
+      "splitTiltBottom": 603,
+      "splitBtnBottom": 231,
+      "singleBtnBottom": 231,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -100,7 +100,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     },
     {
@@ -113,11 +113,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 629,
-      "splitTiltBottom": 695,
-      "splitBtnBottom": 323,
-      "singleBtnBottom": 323,
-      "visibleButtons": 40,
+      "splitGridBottom": 516,
+      "splitTiltBottom": 582,
+      "splitBtnBottom": 210,
+      "singleBtnBottom": 210,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -134,7 +134,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     },
     {
@@ -147,11 +147,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 599,
-      "splitTiltBottom": 665,
-      "splitBtnBottom": 307,
-      "singleBtnBottom": 307,
-      "visibleButtons": 40,
+      "splitGridBottom": 502,
+      "splitTiltBottom": 568,
+      "splitBtnBottom": 210,
+      "singleBtnBottom": 210,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -168,7 +168,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     },
     {
@@ -181,11 +181,11 @@
       "wordBreak": "keep-all",
       "fontVariantNumeric": "lining-nums tabular-nums",
       "splitDefaultVisible": true,
-      "splitGridBottom": 663,
-      "splitTiltBottom": 729,
-      "splitBtnBottom": 313,
-      "singleBtnBottom": 313,
-      "visibleButtons": 40,
+      "splitGridBottom": 562,
+      "splitTiltBottom": 628,
+      "splitBtnBottom": 213,
+      "singleBtnBottom": 213,
+      "visibleButtons": 60,
       "smallButtons": []
     },
     {
@@ -202,7 +202,7 @@
       "splitTiltBottom": null,
       "splitBtnBottom": null,
       "singleBtnBottom": null,
-      "visibleButtons": 1,
+      "visibleButtons": 0,
       "smallButtons": []
     }
   ],
@@ -238,8 +238,8 @@
       "rightHref": "https://www.genrank.com/ko-kr/e/%EC%84%9C%EC%9A%B8%EB%8C%80%ED%95%99%EA%B5%90%EB%B3%91%EC%9B%90-%ED%97%AC%EC%8A%A4%EC%BC%80%EC%96%B4%EC%8B%9C%EC%8A%A4%ED%85%9C-%EA%B0%95%EB%82%A8%EC%84%BC%ED%84%B0-seoul-gangnam"
     },
     "interactions": {
-      "glassBottom": 552,
-      "sipBottom": 698,
+      "glassBottom": 440,
+      "sipBottom": 586,
       "linkBefore": "https://www.genrank.com/ko-kr/e/%EC%84%9C%EC%9A%B8%EB%8C%80%ED%95%99%EA%B5%90%EB%B3%91%EC%9B%90-%ED%97%AC%EC%8A%A4%EC%BC%80%EC%96%B4%EC%8B%9C%EC%8A%A4%ED%85%9C-%EA%B0%95%EB%82%A8%EC%84%BC%ED%84%B0-seoul-gangnam",
       "linkAfter": "https://www.genrank.com/ko-kr/e/kmi-%ED%95%9C%EA%B5%AD%EC%9D%98%ED%95%99%EC%97%B0%EA%B5%AC%EC%86%8C-%EA%B0%95%EB%82%A8%EA%B2%80%EC%A7%84%EC%84%BC%ED%84%B0-seoul-gangnam",
       "heroLinkAfter": "https://www.genrank.com/ko-kr/e/kmi-%ED%95%9C%EA%B5%AD%EC%9D%98%ED%95%99%EC%97%B0%EA%B5%AC%EC%86%8C-%EA%B0%95%EB%82%A8%EA%B2%80%EC%A7%84%EC%84%BC%ED%84%B0-seoul-gangnam",

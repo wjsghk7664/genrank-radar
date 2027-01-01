@@ -22,12 +22,12 @@ Measured programmatically via `tests/phone_audit.py` (`0` console errors, `0` un
 
 | Route | Viewport | DPR | `scrollWidth` vs `innerWidth` | Horizontal Overflow | Split-Glass Side-by-Side | Primary CTA Above Fold | Tap Targets `>= 44px` | Console Errors |
 |---|---|---:|---|---:|---|---|---:|---:|
-| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | **YES (`0px` overflow)** | Mode tabs `y=360px` | **100% (`min 44px`)** | **`0`** |
-| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `<= 740px`** | **100% (`min 44px`)** | **`0`** |
-| `/` | `375×812` (iPhone) | 2× | `375 <= 375` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `<= 812px`** | **100% (`min 44px`)** | **`0`** |
-| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `<= 844px`** | **100% (`min 44px`)** | **`0`** |
-| `/` | `430×932` (Plus) | 2× | `430 <= 430` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `<= 932px`** | **100% (`min 44px`)** | **`0`** |
-| `/` | `1440×900` (Desktop) | 1× | `1425 <= 1440` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=729px`** | **100% (`min 44px`)** | **`0`** |
+| `/` | `320×568` (SE) | 2× | `320 <= 320` | **`0 px`** | **YES (`0px` overflow)** | Mode tabs `y=247px` | **100% (`60/60 >= 44px`)** | **`0`** |
+| `/` | `360×740` (Android) | 2× | `360 <= 360` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=618px <= 740px`** | **100% (`60/60 >= 44px`)** | **`0`** |
+| `/` | `375×812` (iPhone) | 2× | `375 <= 375` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=603px <= 812px`** | **100% (`60/60 >= 44px`)** | **`0`** |
+| `/` | `390×844` (iPhone) | 2× | `390 <= 390` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=582px <= 844px`** | **100% (`60/60 >= 44px`)** | **`0`** |
+| `/` | `430×932` (Plus) | 2× | `430 <= 430` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=568px <= 932px`** | **100% (`60/60 >= 44px`)** | **`0`** |
+| `/` | `1440×900` (Desktop) | 1× | `1425 <= 1440` | **`0 px`** | **YES (`0px` overflow)** | **Glasses + Tilt CTA `y=628px`** | **100% (`60/60 >= 44px`)** | **`0`** |
 | `/nationwide` | `320×568`..`1440×900` | 1–2× | Exact fit | **`0 px`** | N/A | Full audit table | **100% (`min 44px`)** | **`0`** |
 
 ---
